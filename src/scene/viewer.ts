@@ -118,6 +118,12 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   stage.dataset.scene = 'town';
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.5));
   const renderDepthOfField = createDepthOfField(renderer, mobile);
+  const focusRing = document.createElement('span');
+  focusRing.className = 'focus-ring';
+  focusRing.hidden = true;
+  focusRing.setAttribute('aria-hidden', 'true');
+  host.appendChild(focusRing);
+  const focusUv = new T.Vector2();
 
   const camera = new T.OrthographicCamera(-8.5, 8.5, 4.78, -4.78, .1, 240);
   camera.position.copy(presets.town.position);
@@ -155,6 +161,28 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   let vertical = 9.55;
   let horizontal = 17;
   const activeCamera = () => mode === 'walk' ? walker.camera : camera;
+
+  function clearFocus() {
+    if (focusRing.hidden) return;
+    focusRing.hidden = true;
+    needsRender = true;
+  }
+
+  function moveFocus(event: PointerEvent) {
+    if (!renderDepthOfField || !town || (mode !== 'walk' && lastPreset === 'map')) return;
+    const rect = canvas.getBoundingClientRect();
+    const u = (event.clientX - rect.left) / rect.width;
+    const v = (event.clientY - rect.top) / rect.height;
+    if (!(u >= 0 && u < 1 && v >= 0 && v < 1)) {
+      clearFocus();
+      return;
+    }
+    focusUv.set(u, 1 - v);
+    focusRing.style.left = `${u * 100}%`;
+    focusRing.style.top = `${v * 100}%`;
+    focusRing.hidden = false;
+    needsRender = true;
+  }
 
   function presetZoom(preset: ViewPreset) {
     const scale = exploded ? .77 : 1;
@@ -209,8 +237,8 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       const height = (1 - horizon.set(0, 0, -.21).project(camera).y) * 50;
       stage.style.setProperty('--horizon', `${T.MathUtils.clamp(height, 55, 98).toFixed(2)}%`);
     }
-    if (renderDepthOfField && (mode === 'walk' || (!exploded && lastPreset !== 'map'))) {
-      renderDepthOfField(scene, activeCamera(), controls.target);
+    if (renderDepthOfField && !focusRing.hidden) {
+      renderDepthOfField(scene, activeCamera(), focusUv);
     } else {
       renderer.render(scene, activeCamera());
     }
@@ -261,6 +289,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   }
 
   function goTo(next: ViewPreset) {
+    clearFocus();
     if (mode === 'walk') {
       clearWalkInput();
       walker.root.visible = false;
@@ -290,6 +319,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       return;
     }
     showTown(true);
+    clearFocus();
     flight = undefined;
     exploded = false;
     if (spread) setSpread(0);
@@ -341,12 +371,14 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     if (mode === 'walk') {
       if (walkDrag?.id !== event.pointerId) return;
       if (!walkDrag.moved && Math.hypot(event.clientX - walkDrag.x, event.clientY - walkDrag.y) < 5) {
+        moveFocus(event);
         callbacks.selection(hit(event.clientX, event.clientY));
       }
       walkDrag = undefined;
       return;
     }
     if (pointerOrigin?.id === event.pointerId && Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) < 6) {
+      moveFocus(event);
       callbacks.selection(hit(event.clientX, event.clientY));
     }
     pointerOrigin = undefined;
@@ -358,9 +390,16 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   canvas.addEventListener('lostpointercapture', event => {
     if (walkDrag?.id === event.pointerId) walkDrag = undefined;
   });
-  canvas.addEventListener('pointerleave', () => canvas.classList.remove('can-select'));
+  canvas.addEventListener('pointerenter', event => {
+    if (event.pointerType !== 'touch') moveFocus(event);
+  });
+  canvas.addEventListener('pointerleave', event => {
+    if (event.pointerType !== 'touch') clearFocus();
+    canvas.classList.remove('can-select');
+  });
   let lastHover = 0;
   canvas.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'touch') moveFocus(event);
     if (walkDrag?.id === event.pointerId) {
       const dx = event.clientX - walkDrag.x, dy = event.clientY - walkDrag.y;
       if (!walkDrag.moved && Math.hypot(dx, dy) < 5) return;
@@ -413,6 +452,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
 
   canvas.addEventListener('blur', clearWalkInput);
   window.addEventListener('blur', clearWalkInput);
+  window.addEventListener('blur', clearFocus);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearWalkInput(); });
   canvas.addEventListener('wheel', event => {
     if (mode !== 'walk' || event.ctrlKey || !event.deltaY) return;
