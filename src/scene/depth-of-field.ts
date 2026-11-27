@@ -2,12 +2,18 @@ import * as T from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 export function createDepthOfField(renderer: T.WebGLRenderer, mobile: boolean) {
-  if (!renderer.extensions.has('EXT_color_buffer_float')) return undefined;
+  // Three.js r183 requires WebGL 2, but the renderer types still include WebGL 1.
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const hdr = renderer.extensions.has('EXT_color_buffer_float');
+  const colorFormat = hdr ? gl.RGBA16F : gl.RGBA8;
+  const colorSamples: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, colorFormat, gl.SAMPLES);
+  const depthSamples: Int32Array = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, gl.SAMPLES);
+  const samples = mobile ? 0 : colorSamples.find(count => count <= 4 && depthSamples.includes(count)) ?? 0;
 
   const target = new T.WebGLRenderTarget(1, 1, {
-    type: T.HalfFloatType,
+    type: hdr ? T.HalfFloatType : T.UnsignedByteType,
     depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
-    samples: mobile ? 0 : Math.min(2, renderer.capabilities.maxSamples),
+    samples,
   });
   const size = new T.Vector2();
   const uniforms = {
@@ -54,17 +60,17 @@ export function createDepthOfField(renderer: T.WebGLRenderer, mobile: boolean) {
         if (focusDepth < 1.0 && color.a > 0.0) {
           float focus = viewDistance(focusDepth);
           float depth = viewDistance(texture2D(depthBuffer, screenUv).r);
-          float range = walking ? max(5.0, focus * 0.35) : focusRange;
-          float depthBlur = smoothstep(range, range * 3.0, abs(depth - focus));
+          float range = walking ? max(1.8, focus * 0.12) : focusRange;
+          float depthBlur = smoothstep(range, range * 2.8, abs(depth - focus));
           // Keep the area around the ring sharp even where it crosses a depth edge.
-          float areaBlur = smoothstep(24.0, 88.0, length((screenUv - focusUv) / pixel));
+          float areaBlur = smoothstep(32.0, 100.0, length((screenUv - focusUv) / pixel));
           float blur = depthBlur * areaBlur;
           if (blur > 0.02) {
             vec4 sum = color;
-            for (int i = 0; i < 12; i++) {
-              float radius = sqrt((float(i) + 0.5) / 12.0);
+            for (int i = 0; i < 16; i++) {
+              float radius = sqrt((float(i) + 0.5) / 16.0);
               float angle = float(i) * 2.399963;
-              vec2 uv = screenUv + vec2(cos(angle), sin(angle)) * radius * blur * 2.25 * pixel;
+              vec2 uv = screenUv + vec2(cos(angle), sin(angle)) * radius * blur * 6.0 * pixel;
               vec4 sampleColor = texture2D(colorBuffer, uv);
               float sampleDepth = viewDistance(texture2D(depthBuffer, uv).r);
               float weight = sampleColor.a * (1.0 - smoothstep(0.0, range * 0.2, depth - sampleDepth));
@@ -93,7 +99,7 @@ export function createDepthOfField(renderer: T.WebGLRenderer, mobile: boolean) {
     uniforms.nearPlane.value = camera.near;
     uniforms.farPlane.value = camera.far;
     uniforms.walking.value = walking;
-    uniforms.focusRange.value = Math.max(8, span * 0.38);
+    uniforms.focusRange.value = T.MathUtils.clamp(span * .10, 1.6, 8);
 
     renderer.setRenderTarget(target);
     renderer.render(scene, camera);

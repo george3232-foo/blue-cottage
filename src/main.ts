@@ -55,6 +55,7 @@ const viewLabels: Record<ViewMode, string> = {
   homes: 'Garden Lane', apartments: 'Apartment district', market: 'Market Court', waterfront: 'Waterfront', map: 'Whole town map', walk: 'Walking the town',
 };
 const explode = element<HTMLButtonElement>('explode-button');
+const depthOfField = element<HTMLButtonElement>('depth-of-field-button');
 const zoomOut = element<HTMLButtonElement>('zoom-out');
 const zoomIn = element<HTMLButtonElement>('zoom-in');
 const reset = element<HTMLButtonElement>('reset-button');
@@ -120,6 +121,7 @@ requestAnimationFrame(() => {
     }
     district.onchange = () => viewer.setView(district.value as ViewPreset);
     explode.onclick = viewer.toggleExplode;
+    depthOfField.onclick = () => depthOfField.setAttribute('aria-pressed', String(viewer.toggleDepthOfField()));
     zoomOut.onclick = () => viewer.zoom(1 / 1.21);
     zoomIn.onclick = () => viewer.zoom(1.21);
     reset.onclick = viewer.reset;
@@ -157,6 +159,6 @@ requestAnimationFrame(() => {
   } catch (error) {
     console.error(error);
     load.textContent = 'The 3D viewer could not start. You can still open the reference images above.';
-    for (const control of [...viewButtons.map(([, button]) => button), walk, district, explode, zoomOut, zoomIn, reset]) control.disabled = true;
+    for (const control of [...viewButtons.map(([, button]) => button), walk, district, explode, depthOfField, zoomOut, zoomIn, reset]) control.disabled = true;
   }
 });

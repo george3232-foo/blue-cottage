@@ -145,6 +145,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
 
   let needsRender = true;
   let exploded = false;
+  let depthOfField = true;
   const openDoors = new Set<DoorId>();
   const doors = Object.entries(model.doors) as [DoorId, T.Group][];
   const updateDoorBounds = doors.map(([, door]) => walkWorld.trackDoor(door));
@@ -169,7 +170,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   }
 
   function moveFocus(event: PointerEvent) {
-    if (!renderDepthOfField || !town || (mode !== 'walk' && lastPreset === 'map')) return;
+    if (!depthOfField || !town || (mode !== 'walk' && lastPreset === 'map')) return;
     const rect = canvas.getBoundingClientRect();
     const u = (event.clientX - rect.left) / rect.width;
     const v = (event.clientY - rect.top) / rect.height;
@@ -237,7 +238,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       const height = (1 - horizon.set(0, 0, -.21).project(camera).y) * 50;
       stage.style.setProperty('--horizon', `${T.MathUtils.clamp(height, 55, 98).toFixed(2)}%`);
     }
-    if (renderDepthOfField && !focusRing.hidden) {
+    if (!focusRing.hidden) {
       renderDepthOfField(scene, activeCamera(), focusUv);
     } else {
       renderer.render(scene, activeCamera());
@@ -514,6 +515,11 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     toggleWalk,
     setWalkInput(source: string, input?: WalkInput) {
       if (mode === 'walk') walker.setInput(source, input);
+    },
+    toggleDepthOfField() {
+      depthOfField = !depthOfField;
+      if (!depthOfField) clearFocus();
+      return depthOfField;
     },
     toggleExplode() {
       exploded = !exploded;

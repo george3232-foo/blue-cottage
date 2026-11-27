@@ -29,7 +29,7 @@ h1, h2 { font-family: Georgia, 'Times New Roman', serif; font-weight: 400; lette
 h1 { font-size: 29px; line-height: 1.05; }
 .reference-button { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; gap: 8px; border: 1px solid var(--line); border-radius: 7px; background: #ffffff08; padding: 0 12px; font-size: 12px; font-weight: 600; }
 .reference-button svg { color: var(--accent); }
-.reference-button:hover, .icon-button:hover, .view-controls button:hover { background: #ffffff17; }
+.reference-button:hover, .icon-button:hover, .view-controls button:hover, .depth-of-field-button:hover { background: #ffffff17; }
 
 .stage { flex: 1; height: max(55vw, 430px); max-height: calc(100svh - 145px); min-height: 365px; position: relative; isolation: isolate; overflow: hidden; background: radial-gradient(ellipse at 43% 20%, #98dcf2ad 1%, #84d6ed00 64%), radial-gradient(ellipse at 33% 42%, #0000 34%, #183a766c 100%), linear-gradient(180deg, #449cc3 0%, #53b5d5 36%, #4e9fc0 calc(var(--horizon, 87%) - 7%), #9ccbd5 calc(var(--horizon, 87%) - 3.8%), #e1e9d7 var(--horizon, 87%), #a2a19a 100%); }
 .stage[data-scene=town] { background: radial-gradient(ellipse at 36% 14%, #81d4f2a1, transparent 57%), linear-gradient(180deg, #4396c7 0%, #64b5d7 55%, #b6dce0 100%); }
@@ -62,9 +62,10 @@ h1 { font-size: 29px; line-height: 1.05; }
 
 .viewer-bar { min-height: 69px; gap: 14px; border-top: 1px solid var(--line); background: #10262d; }
 .view-controls, .zoom-controls { display: flex; align-items: center; gap: 4px; }
-.view-controls button, .icon-button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 38px; background: none; border: 1px solid transparent; border-radius: 6px; color: var(--muted); }
-.view-controls button { padding: 0 11px; font-size: 12px; font-weight: 650; white-space: nowrap; }
-.view-controls button[aria-pressed=true] { background: #e9c29516; color: var(--accent); border-color: #f1c39640; }
+.view-controls button, .icon-button, .depth-of-field-button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 38px; background: none; border: 1px solid transparent; border-radius: 6px; color: var(--muted); }
+.view-controls button, .depth-of-field-button { padding: 0 11px; font-size: 12px; font-weight: 650; white-space: nowrap; }
+.depth-of-field-button { border-color: var(--line); }
+.view-controls button[aria-pressed=true], .depth-of-field-button[aria-pressed=true] { background: #e9c29516; color: var(--accent); border-color: #f1c39640; }
 .view-controls #walk-button { color: #f4d9b9; border-color: #f1c39655; }
 .view-controls #walk-button[aria-pressed=true] { color: #19323b; background: var(--accent); }
 .icon-button { width: 38px; flex: none; font-size: 24px; line-height: 1; }
@@ -106,8 +107,12 @@ dialog img { width: 100%; display: block; height: auto; max-height: max(210px, c
   .stage[data-walking=true] .inspector { bottom: calc(clamp(10px, 2vw, 30px) + 100px); }
 }
 
-@media (max-width: 920px) {
+@media (max-width: 1120px) {
   .control-hint { display: none; }
+}
+
+@media (max-width: 900px) {
+  .viewer-bar { flex-wrap: wrap; justify-content: center; }
 }
 
 @media (max-width: 720px) {
