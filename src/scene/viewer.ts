@@ -1,0 +1,491 @@
+import * as T from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createCottage, type DoorId, type ScenePart } from './cottage';
+import { cafeLot } from './cafe';
+import { createNeighbourhood } from './neighbourhood';
+import { point, type XYZ } from './geometry';
+import { createTownWalk, type WalkInput } from './town-walk';
+import { createWalkWorld } from './walk-world';
+
+function view(target: XYZ, offset: XYZ, span: [number, number]) {
+  return { target: point(target), position: point(target).add(point(offset)), span };
+}
+
+export type ViewPreset = keyof typeof presets;
+export type ViewMode = ViewPreset | 'custom' | 'walk';
+const orbitLabel = 'Blue Cottage neighbourhood in 3D. Arrow keys orbit; shift and arrow keys pan; plus and minus zoom.';
+const walkLabel = 'Walking around Blue Cottage. Use W A S D or the arrow keys to move, Shift to jog, and drag to look.';
+const lot = new T.Vector3(...cafeLot);
+const presets = {
+  front: { target: new T.Vector3(0, 3.655, 0), position: new T.Vector3(0, 15.518, 100) },
+  orbit: { target: new T.Vector3(.20, 3.69, .2), position: new T.Vector3(20.9, 16.05, 34.1) },
+  street: { target: new T.Vector3(4.6, 3.55, .5), position: new T.Vector3(6.4, 15.3, 50.5) },
+  cafe: { target: lot.clone().add(new T.Vector3(-.35, 2.66, .62)), position: lot.clone().add(new T.Vector3(-26.6, 20.0, 33.8)) },
+  town: view([.6, 4.9, 8.6], [23, 34, 94], [87, 41.5]),
+  map: view([0, .66, 7.2], [25, 99, 54], [97, 74]),
+  'high-street': view([13.8, 3.0, 2.94], [10, 14, 52], [43.8, 13.15]),
+  park: view([9.10, 1.02, 23.4], [13, 20, 37], [34.4, 19.6]),
+  homes: view([17.1, 3.19, -12.38], [11, 16, 35], [37.8, 13.8]),
+  apartments: view([-21.4, 5.2, -.65], [-12, 18, 47], [31.6, 16.8]),
+  market: view([-24.8, 2.5, 22.60], [26, 19, 19], [26.4, 14.6]),
+  waterfront: view([-42, 3.15, -22.2], [-11, 13, 29], [29.5, 18]),
+};
+
+function isNeighbourhood(preset: ViewPreset) {
+  return 'span' in presets[preset];
+}
+
+type ViewerCallbacks = {
+  selection: (part?: ScenePart) => void;
+  view: (mode: ViewMode, exploded: boolean) => void;
+};
+
+function lightScene(scene: T.Scene, mobile: boolean) {
+  const bounce = new T.HemisphereLight(0xe8f4ff, 0x978d87, 1.78);
+  scene.add(bounce);
+  const sun = new T.DirectionalLight(0xffdfb9, 4.02);
+  sun.position.set(-8.7, 12.0, 6.5);
+  sun.target.position.set(.0, 2.6, .25);
+  sun.castShadow = true;
+  const { shadow } = sun;
+  shadow.mapSize.setScalar(mobile ? 2048 : 3072);
+  Object.assign(shadow.camera, { left: -12.5, right: 17.5, top: 10.8, bottom: -14.6, near: .25, far: 34 });
+  shadow.normalBias = .029;
+  shadow.bias = -.00013;
+  shadow.radius = 3.4;
+  scene.add(sun, sun.target);
+  const fill = new T.DirectionalLight(0xb7ddff, .70);
+  fill.position.set(8, 6, 6);
+  scene.add(fill);
+  const rim = new T.DirectionalLight(0xffedca, .53);
+  rim.position.set(-2, 6, -9);
+  scene.add(rim);
+  const westLight = new T.PointLight(0xffedcc, 96, 0, 2);
+  westLight.position.set(-5.2, 7.2, 6.6);
+  scene.add(westLight);
+  const direction = sun.position.clone().sub(sun.target.position).normalize();
+  return (town: boolean) => {
+    bounce.intensity = town ? 1.48 : 1.78;
+    sun.intensity = town ? 3.60 : 4.02;
+    fill.intensity = town ? .46 : .70;
+    rim.intensity = town ? .39 : .53;
+    westLight.visible = !town;
+    if (town) {
+      sun.target.position.set(0, 1, 8);
+      sun.position.copy(sun.target.position).addScaledVector(direction, 65);
+      Object.assign(shadow.camera, { left: -59, right: 59, top: 53, bottom: -53, near: .5, far: 139 });
+      shadow.normalBias = .056;
+    } else {
+      sun.target.position.set(0, 2.6, .25);
+      sun.position.set(-8.7, 12.0, 6.5);
+      Object.assign(shadow.camera, { left: -12.5, right: 17.5, top: 10.8, bottom: -14.6, near: .25, far: 34 });
+      shadow.normalBias = .029;
+    }
+    shadow.camera.updateProjectionMatrix();
+  };
+}
+
+export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: ViewerCallbacks) {
+  const mobile = matchMedia('(pointer: coarse)').matches;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const renderer = new T.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+  renderer.setClearColor(0xffffff, 0);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.6 : 1.8));
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.13;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+  const { domElement: canvas } = renderer;
+  canvas.setAttribute('aria-label', orbitLabel);
+  canvas.tabIndex = 0;
+  host.appendChild(canvas);
+
+  const scene = new T.Scene();
+  const setLighting = lightScene(scene, mobile);
+  const walkWorld = createWalkWorld();
+  const model = createCottage(walkWorld);
+  const neighbourhood = createNeighbourhood(model.materials, walkWorld);
+  const walker = createTownWalk(walkWorld, model.materials);
+  scene.add(model.root, neighbourhood.root, walker.root);
+  const fog = new T.Fog(0x86bbcf, 133, 234);
+  let town = true;
+  model.backdrop.visible = false;
+  setLighting(town);
+  scene.fog = fog;
+  stage.dataset.scene = 'town';
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.5));
+
+  const camera = new T.OrthographicCamera(-8.5, 8.5, 4.78, -4.78, .1, 240);
+  camera.position.copy(presets.town.position);
+  const controls = new OrbitControls(camera, canvas);
+  controls.target.copy(presets.town.target);
+  controls.enableDamping = true;
+  controls.dampingFactor = .095;
+  controls.enablePan = true;
+  controls.screenSpacePanning = true;
+  controls.rotateSpeed = .66;
+  controls.zoomSpeed = .90;
+  controls.minZoom = .075;
+  controls.maxZoom = 4.4;
+  controls.minPolarAngle = .14;
+  controls.maxPolarAngle = Math.PI / 2 - .037;
+  controls.touches.ONE = T.TOUCH.ROTATE;
+  controls.touches.TWO = T.TOUCH.DOLLY_PAN;
+  controls.update();
+
+  let needsRender = true;
+  let exploded = false;
+  const openDoors = new Set<DoorId>();
+  const doors = Object.entries(model.doors) as [DoorId, T.Group][];
+  const updateDoorBounds = doors.map(([, door]) => walkWorld.trackDoor(door));
+  let mode: ViewMode = 'town';
+  let lastPreset: ViewPreset = 'town';
+  let spread = 0;
+  let flight: { from: T.Spherical; to: T.Spherical; target: T.Vector3; origin: T.Vector3; zoom: number; endZoom: number; start: number } | undefined;
+  let held = false;
+  let pointerOrigin: { x: number; y: number; id: number } | undefined;
+  let walkDrag: { id: number; x: number; y: number; moved: boolean } | undefined;
+  const activePointers = new Set<number>();
+
+  const horizon = new T.Vector3();
+  let vertical = 9.55;
+  let horizontal = 17;
+  const activeCamera = () => mode === 'walk' ? walker.camera : camera;
+
+  function presetZoom(preset: ViewPreset) {
+    const scale = exploded ? .77 : 1;
+    const frame = presets[preset];
+    if ('span' in frame) return Math.min(horizontal / frame.span[0], vertical / frame.span[1]);
+    if (preset === 'street') return Math.min(horizontal / 27.2, vertical / 10.9) * (exploded ? .89 : 1);
+    if (preset === 'cafe') return Math.min(horizontal / 10.7, vertical / 8.75) * scale;
+    return exploded ? scale : preset === 'orbit' ? .855 : 1;
+  }
+
+  function frameProjection() {
+    const verticalShift = lastPreset === 'front' || lastPreset === 'orbit' ? Math.max(0, vertical - 12.5) * .155 : 0;
+    camera.left = -horizontal / 2;
+    camera.right = horizontal / 2;
+    camera.top = vertical / 2 + verticalShift;
+    camera.bottom = -vertical / 2 + verticalShift;
+    camera.updateProjectionMatrix();
+  }
+
+  function resize() {
+    const { clientWidth: width, clientHeight: height } = host;
+    if (!width || !height) return;
+    const aspect = width / height;
+    const previousZoom = presetZoom(lastPreset);
+    vertical = Math.max(9.55, 16.35 / aspect);
+    horizontal = vertical * aspect;
+    const nextZoom = presetZoom(lastPreset);
+    if (flight) flight.endZoom = nextZoom;
+    else if (mode !== 'custom') camera.zoom *= nextZoom / previousZoom;
+    frameProjection();
+    walker.resize(aspect);
+    renderer.setSize(width, height, false);
+    needsRender = true;
+  }
+
+  const ro = new ResizeObserver(resize);
+  ro.observe(host);
+  resize();
+  camera.zoom = presetZoom('town');
+  camera.updateProjectionMatrix();
+
+  function paint() {
+    if (mode === 'walk') {
+      fog.near = 36;
+      fog.far = 141;
+    } else if (town) {
+      // Orthographic views use different orbit radii; offset the fog so district views keep the same color.
+      const radius = camera.position.distanceTo(controls.target);
+      fog.near = radius + 22;
+      fog.far = radius + 119;
+    } else {
+      const height = (1 - horizon.set(0, 0, -.21).project(camera).y) * 50;
+      stage.style.setProperty('--horizon', `${T.MathUtils.clamp(height, 55, 98).toFixed(2)}%`);
+    }
+    renderer.render(scene, activeCamera());
+    needsRender = false;
+  }
+
+  function publish() {
+    callbacks.view(mode, exploded);
+  }
+
+  function customView() {
+    if (mode === 'custom') return;
+    mode = 'custom';
+    publish();
+  }
+
+  controls.addEventListener('change', () => {
+    needsRender = true;
+    if (held) customView();
+  });
+  controls.addEventListener('start', () => { flight = undefined; held = true; });
+  controls.addEventListener('end', () => { held = false; });
+
+  function showTown(nextTown: boolean) {
+    if (nextTown === town) return;
+    town = nextTown;
+    neighbourhood.root.visible = town;
+    model.backdrop.visible = !town;
+    scene.fog = town ? fog : null;
+    stage.dataset.scene = town ? 'town' : 'reference';
+    setLighting(town);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, town ? (mobile ? 1.25 : 1.5) : (mobile ? 1.6 : 1.8)));
+    renderer.shadowMap.needsUpdate = true;
+  }
+
+  function clearWalkInput() {
+    walker.clearInput();
+    const drag = walkDrag;
+    walkDrag = undefined;
+    if (drag && canvas.hasPointerCapture(drag.id)) canvas.releasePointerCapture(drag.id);
+  }
+
+  function setSpread(amount: number) {
+    spread = amount;
+    for (const part of model.parts) part.group.position.copy(part.rest).addScaledVector(part.offset, spread);
+    for (const update of updateDoorBounds) update();
+    renderer.shadowMap.needsUpdate = needsRender = true;
+  }
+
+  function goTo(next: ViewPreset) {
+    if (mode === 'walk') {
+      clearWalkInput();
+      walker.root.visible = false;
+      controls.enabled = true;
+      canvas.setAttribute('aria-label', orbitLabel);
+      callbacks.selection();
+    }
+    const { position, target } = presets[next];
+    const nextTown = isNeighbourhood(next);
+    if (nextTown) exploded = false;
+    showTown(nextTown);
+    const from = new T.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+    const to = new T.Spherical().setFromVector3(position.clone().sub(target));
+    const difference = T.MathUtils.euclideanModulo(to.theta - from.theta + Math.PI, Math.PI * 2) - Math.PI;
+    to.theta = from.theta + difference;
+    flight = { from, to, target, origin: controls.target.clone(), zoom: camera.zoom, endZoom: presetZoom(next), start: performance.now() };
+    lastPreset = mode = next;
+    controls.minZoom = town ? .075 : next === 'street' ? .48 : .68;
+    frameProjection();
+    publish();
+  }
+
+  function toggleWalk() {
+    if (mode === 'walk') {
+      goTo('town');
+      canvas.focus({ preventScroll: true });
+      return;
+    }
+    showTown(true);
+    flight = undefined;
+    exploded = false;
+    if (spread) setSpread(0);
+    controls.enabled = false;
+    mode = 'walk';
+    walker.root.visible = true;
+    needsRender = true;
+    pointerOrigin = undefined;
+    canvas.classList.remove('can-select');
+    canvas.setAttribute('aria-label', walkLabel);
+    callbacks.selection();
+    publish();
+    canvas.focus({ preventScroll: true });
+  }
+
+  const orbitOffset = new T.Vector3();
+  const pickRay = new T.Raycaster();
+  const pointer = new T.Vector2();
+  const roots = model.parts.map(part => part.group);
+
+  function hit(x: number, y: number) {
+    const rect = canvas.getBoundingClientRect();
+    pointer.set((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1);
+    pickRay.setFromCamera(pointer, activeCamera());
+    const candidates = town ? roots.concat(neighbourhood.parts.filter(part => pickRay.ray.intersectsBox(neighbourhood.bounds.get(part.group)!)).map(part => part.group)) : roots;
+    for (const { object } of pickRay.intersectObjects(candidates, true)) {
+      let node: T.Object3D | null = object;
+      while (node?.visible) {
+        if (node.userData.part) return node.userData.part as ScenePart;
+        node = node.parent;
+      }
+    }
+    return undefined;
+  }
+
+  canvas.addEventListener('pointerdown', event => {
+    if (mode === 'walk') {
+      if (walkDrag || event.button !== 0) return;
+      canvas.focus({ preventScroll: true });
+      canvas.setPointerCapture(event.pointerId);
+      walkDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+      return;
+    }
+    activePointers.add(event.pointerId);
+    pointerOrigin = activePointers.size === 1 && event.button === 0 ? { x: event.clientX, y: event.clientY, id: event.pointerId } : undefined;
+  });
+  canvas.addEventListener('pointerup', event => {
+    activePointers.delete(event.pointerId);
+    if (mode === 'walk') {
+      if (walkDrag?.id !== event.pointerId) return;
+      if (!walkDrag.moved && Math.hypot(event.clientX - walkDrag.x, event.clientY - walkDrag.y) < 5) {
+        callbacks.selection(hit(event.clientX, event.clientY));
+      }
+      walkDrag = undefined;
+      return;
+    }
+    if (pointerOrigin?.id === event.pointerId && Math.hypot(event.clientX - pointerOrigin.x, event.clientY - pointerOrigin.y) < 6) {
+      callbacks.selection(hit(event.clientX, event.clientY));
+    }
+    pointerOrigin = undefined;
+  });
+  canvas.addEventListener('pointercancel', event => {
+    activePointers.delete(event.pointerId);
+    pointerOrigin = undefined;
+  });
+  canvas.addEventListener('lostpointercapture', event => {
+    if (walkDrag?.id === event.pointerId) walkDrag = undefined;
+  });
+  canvas.addEventListener('pointerleave', () => canvas.classList.remove('can-select'));
+  let lastHover = 0;
+  canvas.addEventListener('pointermove', event => {
+    if (walkDrag?.id === event.pointerId) {
+      const dx = event.clientX - walkDrag.x, dy = event.clientY - walkDrag.y;
+      if (!walkDrag.moved && Math.hypot(dx, dy) < 5) return;
+      walker.look(dx, dy);
+      walkDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: true };
+      return;
+    }
+    const now = performance.now();
+    if (event.pointerType !== 'mouse' || event.buttons || now - lastHover < 90) return;
+    lastHover = now;
+    canvas.classList.toggle('can-select', Boolean(hit(event.clientX, event.clientY)));
+  });
+
+  function zoom(amount: number) {
+    if (mode === 'walk') {
+      walker.zoom(amount);
+      return;
+    }
+    flight = undefined;
+    camera.zoom = T.MathUtils.clamp(camera.zoom * amount, controls.minZoom, controls.maxZoom);
+    camera.updateProjectionMatrix();
+    needsRender = true;
+  }
+
+  canvas.addEventListener('keydown', event => {
+    if (mode === 'walk') return;
+    const directions: Record<string, [number, number]> = { ArrowLeft: [.13, 0], ArrowRight: [-.13, 0], ArrowUp: [0, -.11], ArrowDown: [0, .11] };
+    const direction = directions[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    flight = undefined;
+    if (event.shiftKey) {
+      const distance = vertical * .078 / camera.zoom;
+      orbitOffset.set(direction[0] ? -Math.sign(direction[0]) * distance : 0, direction[1] ? -Math.sign(direction[1]) * distance : 0, 0).applyQuaternion(camera.quaternion);
+      camera.position.add(orbitOffset);
+      controls.target.add(orbitOffset);
+      controls.update();
+      customView();
+      needsRender = true;
+      return;
+    }
+    const orbit = new T.Spherical().setFromVector3(orbitOffset.copy(camera.position).sub(controls.target));
+    orbit.theta += direction[0];
+    orbit.phi = T.MathUtils.clamp(orbit.phi + direction[1], controls.minPolarAngle, controls.maxPolarAngle);
+    camera.position.copy(controls.target).add(orbitOffset.setFromSpherical(orbit));
+    controls.update();
+    customView();
+    needsRender = true;
+  });
+
+  canvas.addEventListener('blur', clearWalkInput);
+  window.addEventListener('blur', clearWalkInput);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearWalkInput(); });
+  canvas.addEventListener('wheel', event => {
+    if (mode !== 'walk' || event.ctrlKey || !event.deltaY) return;
+    event.preventDefault();
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1);
+    zoom(Math.exp(T.MathUtils.clamp(-pixels * .00175, -.22, .22)));
+  }, { passive: false });
+
+  const spherical = new T.Spherical();
+  let previous = performance.now();
+  let previousMotion = 0;
+  const positionOnScreen = new T.Vector3();
+  renderer.setAnimationLoop(now => {
+    const elapsed = Math.max(0, (now - previous) / 1000);
+    const delta = Math.min(.05, elapsed);
+    previous = now;
+    if (flight) {
+      const p = reducedMotion.matches ? 1 : T.MathUtils.clamp((now - flight.start) / 520, 0, 1);
+      const t = p * p * (3 - 2 * p);
+      spherical.set(T.MathUtils.lerp(flight.from.radius, flight.to.radius, t), T.MathUtils.lerp(flight.from.phi, flight.to.phi, t), T.MathUtils.lerp(flight.from.theta, flight.to.theta, t));
+      controls.target.lerpVectors(flight.origin, flight.target, t);
+      camera.position.copy(controls.target).add(orbitOffset.setFromSpherical(spherical));
+      camera.zoom = T.MathUtils.lerp(flight.zoom, flight.endZoom, t);
+      camera.updateProjectionMatrix();
+      needsRender = true;
+      if (p === 1) flight = undefined;
+    }
+    if (mode !== 'walk') controls.update();
+    const ease = reducedMotion.matches ? 1 : 1 - Math.exp(-delta * 10);
+    const desiredSpread = Number(exploded);
+    if (spread !== desiredSpread) {
+      setSpread(Math.abs(spread - desiredSpread) < .002 ? desiredSpread : T.MathUtils.lerp(spread, desiredSpread, ease));
+    }
+    for (const [i, [id, door]] of doors.entries()) {
+      const angle = openDoors.has(id) ? 1.43 : 0;
+      if (door.rotation.y === angle) continue;
+      door.rotation.y = Math.abs(door.rotation.y - angle) < .003 ? angle : T.MathUtils.lerp(door.rotation.y, angle, ease);
+      updateDoorBounds[i]();
+      renderer.shadowMap.needsUpdate = needsRender = true;
+    }
+    const walking = mode === 'walk';
+    if (walking && walker.update(Math.min(.10, elapsed), reducedMotion.matches)) needsRender = true;
+    if (town && !reducedMotion.matches && (walking || (!held && !flight && horizontal / camera.zoom < 63)) && now - previousMotion > 48) {
+      previousMotion = now;
+      for (const motion of neighbourhood.motions) {
+        const p = positionOnScreen.copy(motion.at).project(activeCamera());
+        if (Math.abs(p.x) > 1.16 || Math.abs(p.y) > 1.16 || Math.abs(p.z) > 1) continue;
+        motion.update(now / 1000);
+        needsRender = true;
+      }
+    }
+    if (needsRender) paint();
+  });
+  paint();
+
+  return {
+    setView: goTo,
+    zoom,
+    toggleWalk,
+    setWalkInput(source: string, input?: WalkInput) {
+      if (mode === 'walk') walker.setInput(source, input);
+    },
+    toggleExplode() {
+      exploded = !exploded;
+      if (exploded) goTo(town ? 'street' : lastPreset === 'front' ? 'orbit' : lastPreset);
+      else if (mode !== 'custom' && mode !== 'walk') goTo(mode);
+      publish();
+    },
+    isDoorOpen: (id: DoorId) => openDoors.has(id),
+    toggleDoor(id: DoorId) {
+      if (openDoors.delete(id)) return false;
+      openDoors.add(id);
+      return true;
+    },
+    reset() {
+      exploded = false;
+      openDoors.clear();
+      callbacks.selection();
+      goTo('front');
+    },
+  };
+}

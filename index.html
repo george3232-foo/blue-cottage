@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#10262d" />
+    <meta name="description" content="Explore a handcrafted coastal neighbourhood, from Blue Cottage and the high street to Fountain Square and the harbor." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310262d'/%3E%3Cpath d='m5 15 11-8 11 8M9 14v11h14V14m-9 11v-7h4v7' stroke='%23f1c396' stroke-width='1.7' fill='none' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <title>Blue Cottage — Fountain Square Neighbourhood</title>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="m3 15 13-10 13 10M7.5 14v12h17V14M13 26v-8h6v8M21 8V5h3v5"/></svg></span>
+        <div><p class="kicker">Fountain Square · Interactive diorama</p><h1>Blue Cottage</h1></div>
+      </div>
+      <button id="reference-button" class="reference-button" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m3 17 5-4 3 2 4-5 6 6"/></svg>
+        References
+      </button>
+    </header>
+
+    <main>
+      <section id="stage" class="stage" aria-label="Interactive 3D neighbourhood">
+        <div id="canvas-host" class="canvas-host"></div>
+        <div id="load" class="stage-message" role="status">Preparing the diorama…</div>
+        <div class="view-badge" aria-live="polite"><span></span><b id="view-label">Fountain Square neighbourhood</b></div>
+        <label id="district-picker" class="district-picker" for="district-select">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15m6-12v15"/></svg>
+          <select id="district-select" aria-label="Explore a district">
+            <option value="town">Explore the town</option>
+            <option value="park">Fountain Square</option>
+            <option value="high-street">High Street</option>
+            <option value="homes">Garden Lane</option>
+            <option value="apartments">Apartment district</option>
+            <option value="market">Market Court</option>
+            <option value="waterfront">Waterfront</option>
+            <option value="map">Whole town map</option>
+          </select>
+        </label>
+        <button id="walk-exit" class="walk-exit" type="button" hidden>Exit walk <kbd>Esc</kbd></button>
+        <p id="walk-guide" class="walk-guide" hidden>
+          <span class="walk-key-hint"><kbd>WASD</kbd> or <kbd>↑ ↓ ← →</kbd> Move <i></i> <kbd>Shift</kbd> Jog <i></i> Drag to look</span>
+          <span class="walk-touch-hint">Hold arrows to move <i></i> Drag to look</span>
+        </p>
+        <div id="walk-pad" class="walk-pad" role="group" aria-label="Walking controls" hidden>
+          <button type="button" data-walk-direction="forward" aria-label="Walk forward">↑</button>
+          <button type="button" data-walk-direction="left" aria-label="Walk left">←</button>
+          <button type="button" data-walk-direction="backward" aria-label="Walk backward">↓</button>
+          <button type="button" data-walk-direction="right" aria-label="Walk right">→</button>
+        </div>
+        <aside id="inspector" class="inspector" aria-labelledby="part-name" hidden>
+          <div class="inspector-top"><p class="kicker" id="part-category"></p><button id="dismiss-part" class="icon-button" type="button" aria-label="Close object details">×</button></div>
+          <h2 id="part-name"></h2>
+          <p id="part-description"></p>
+          <button class="detail-action" id="part-action" type="button" hidden></button>
+        </aside>
+      </section>
+
+      <footer class="viewer-bar" aria-label="Scene controls">
+        <div class="view-controls" role="group" aria-label="View modes">
+          <button id="town-button" type="button" aria-pressed="true" title="Fountain Square neighbourhood (5)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V10l4-3 4 3v10m1 0V5h8v15M2 20h20M7 14v2m9-7h1m-1 4h1m-1 4h1"/></svg><span>Town</span>
+          </button>
+          <button id="walk-button" type="button" aria-pressed="false" title="Explore the town on foot">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12.5" cy="4" r="2"/><path d="m7 11 2.5-2.5h4L17 12l3 1M12.5 9l-1.9 6.5-4 5M11 14l4 2 2 4.5"/></svg><span>Walk</span>
+          </button>
+          <button id="front-button" type="button" aria-pressed="false" title="Front view (1)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-7 9 7M5.5 10v10h13V10M10 20v-6h4v6"/></svg><span>Front</span>
+          </button>
+          <button id="orbit-button" type="button" aria-pressed="false" title="Three-quarter view (2)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="5" transform="rotate(-32 12 12)"/><path d="M14 19.1c-3 1.5-5.7.7-7.2-1.5m3.2-13c3-1.5 5.7-.7 7.2 1.5"/></svg><span>Orbit</span>
+          </button>
+          <button id="street-button" type="button" aria-pressed="false" title="Street view (3)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V9l5-4 5 4v10m0-9h8v9M2 19h20M7 19v-5h2v5m7-4h2"/></svg><span>Street</span>
+          </button>
+          <button id="cafe-button" type="button" aria-pressed="false" title="Coffee shop view (4)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Zm12 1h2a2 2 0 0 1 0 4h-2M3 21h16M8 6V3m4 3V4"/></svg><span>Café</span>
+          </button>
+          <button id="explode-button" type="button" aria-pressed="false" title="Exploded view (E)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 8 4-8 4-8-4 8-4Zm-8 8 8 4 8-4M4 16l8 4 8-4"/></svg><span>Explode</span>
+          </button>
+        </div>
+        <p id="orbit-guide" class="control-hint"><span class="pointer-hint">Drag to orbit <i></i> Right-drag to pan <i></i> Select to inspect</span><span class="touch-hint">Drag to orbit <i></i> Pinch to zoom</span></p>
+        <div class="zoom-controls" role="group" aria-label="Zoom and reset">
+          <button id="zoom-out" class="icon-button" type="button" aria-label="Zoom out" title="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+          <button id="zoom-in" class="icon-button" type="button" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12m-6-6v12"/></svg></button>
+          <button id="reset-button" class="icon-button reset-button" type="button" aria-label="Reset scene" title="Reset scene (R)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6"/></svg></button>
+        </div>
+      </footer>
+    </main>
+
+    <dialog id="reference-dialog" aria-labelledby="reference-title">
+      <div class="dialog-head"><div><p class="kicker">Source artwork</p><h2 id="reference-title">Reference images</h2></div><form method="dialog"><button class="icon-button" type="submit" aria-label="Close reference">×</button></form></div>
+      <div class="reference-choice view-controls" role="group" aria-label="Choose a reference image">
+        <button id="cottage-reference" type="button" aria-pressed="true">Blue Cottage</button>
+        <button id="cafe-reference" type="button" aria-pressed="false">Coffee Shop</button>
+        <button id="town-reference" type="button" aria-pressed="false">Neighbourhood</button>
+      </div>
+      <img id="source-image" alt="" />
+      <div class="dialog-foot"><p id="reference-dimensions"></p><a id="download-reference" download>Download image <span aria-hidden="true">↓</span></a></div>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

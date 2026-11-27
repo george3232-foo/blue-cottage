@@ -1,0 +1,126 @@
+import * as T from 'three';
+import { batch, box, cylinder, ellipsoid, type Surface } from './geometry';
+import { fixture } from './neighbourhood-craft';
+
+const skin = 0xb97d59;
+const coat = 0xdba03f;
+const trousers = 0x405c61;
+const boot = 0x594036;
+const knit = 0xa65447;
+const pack = 0x3c7976;
+const thigh = .355;
+const shin = .350;
+const ankleHeight = .115;
+
+export function createTownCharacter(material: Surface) {
+  const root = new T.Group();
+  root.name = 'Town walker';
+  const body = fixture(root, 'Walker facing', [0, 0, 0]);
+  const hips = fixture(body, 'Walker hips', [0, .797, 0]);
+  const torso = fixture(hips, 'Raincoat and backpack', [0, .025, 0]);
+
+  box(hips, 'Trouser waist', [.38, .19, .26], [0, 0, 0], material, trousers, .070);
+  box(torso, 'Mustard raincoat', [.50, .49, .31], [0, .25, 0], material, coat, .11);
+  box(torso, 'Folded raincoat hem', [.46, .115, .32], [0, .043, 0], material, 0xc28737, .051);
+  for (const side of [-1, 1]) {
+    box(torso, 'Patch pocket', [.13, .13, .035], [side * .132, .175, .152], material, 0xc58a39, .021).rotation.z = side * .09;
+    box(torso, 'Canvas shoulder strap', [.064, .373, .044], [side * .161, .273, .162], material, 0x395955, .021).rotation.z = side * .12;
+    box(torso, 'Strap over the shoulder', [.062, .055, .31], [side * .179, .447, -.020], material, 0x466960, .022);
+  }
+  box(torso, 'Zip tape', [.019, .312, .023], [0, .285, .156], material, 0x9e6639, .008);
+  box(torso, 'Canvas daypack', [.355, .405, .230], [0, .275, -.208], material, pack, .092);
+  box(torso, 'Daypack flap', [.357, .117, .212], [0, .419, -.221], material, 0x54908a, .049);
+  box(torso, 'Front pack pocket', [.244, .152, .064], [0, .224, -.325], material, 0x528884, .028);
+  box(torso, 'Leather closure tab', [.041, .081, .022], [0, .375, -.331], material, 0xbd8a55, .010);
+  box(torso, 'Leather pack label', [.075, .043, .015], [0, .226, -.358], material, 0xdfba82, .008);
+  cylinder(torso, 'Coat collar', .125, .106, .105, [0, .502, 0], material, 0xc4883e);
+
+  const head = fixture(torso, 'Walker head', [0, .642, .005]);
+  ellipsoid(head, 'Rounded face', [.147, .169, .132], [0, 0, 0], material, skin);
+  ellipsoid(head, 'Hair under the cap', [.149, .115, .103], [0, .035, -.048], material, 0x48332b);
+  for (const side of [-1, 1]) {
+    ellipsoid(head, 'Ear', [.026, .044, .028], [side * .142, -.014, .006], material, skin);
+    ellipsoid(head, 'Eye', [.018, .023, .012], [side * .051, .011, .119], material, 0x352b29);
+    ellipsoid(head, 'Rose cheek', [.024, .015, .008], [side * .086, -.037, .104], material, 0xc58363);
+  }
+  ellipsoid(head, 'Nose', [.029, .026, .034], [0, -.019, .133], material, skin);
+  ellipsoid(head, 'Smile', [.033, .006, .008], [0, -.071, .119], material, 0x754a3a);
+  ellipsoid(head, 'Knitted cap crown', [.158, .112, .149], [0, .115, -.006], material, knit);
+  cylinder(head, 'Folded cap cuff', .155, .155, .065, [0, .086, -.006], material, 0xb45e4c, 24);
+  ellipsoid(head, 'Cap pom-pom', [.060, .061, .060], [0, .227, -.032], material, 0xcc7555);
+
+  const arms = [-1, 1].map(side => {
+    const arm = fixture(torso, 'Swinging sleeve', [side * .253, .387, .005]);
+    arm.rotation.z = side * .125;
+    ellipsoid(arm, 'Rounded coat sleeve', [.082, .220, .085], [0, -.156, 0], material, coat);
+    box(arm, 'Raincoat cuff', [.134, .072, .147], [0, -.319, 0], material, 0x9d6436, .029);
+    ellipsoid(arm, 'Mitten-shaped hand', [.058, .073, .062], [0, -.375, .011], material, skin);
+    return arm;
+  });
+
+  const legs = [-1, 1].map(side => {
+    const upper = fixture(hips, 'Walker thigh', [side * .115, 0, 0]);
+    ellipsoid(upper, 'Trouser thigh', [.104, .231, .103], [0, -.150, 0], material, trousers);
+    const lower = fixture(upper, 'Walker knee', [0, -thigh, 0]);
+    ellipsoid(lower, 'Trouser shin', [.087, .211, .083], [0, -.143, 0], material, trousers);
+    const foot = fixture(lower, 'Walker ankle', [0, -shin, 0]);
+    box(foot, 'Leather walking boot', [.176, .167, .283], [0, -.016, .039], material, boot, .065);
+    box(foot, 'Rubber boot sole', [.181, .039, .289], [0, -.094, .042], material, 0x322e30, .017);
+    return { upper, lower, foot };
+  });
+
+  body.traverse(node => { if (node instanceof T.Group) batch(node, true); });
+  body.traverse(node => { if (node instanceof T.Mesh) node.castShadow = false; });
+  const shadowMaterial = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `varying vec2 vUv;
+      void main() { float r = length(vUv * 2. - 1.); gl_FragColor = vec4(.16, .13, .11, .32 * (1. - smoothstep(.13, 1., r))); }`,
+  });
+  const shade = new T.Mesh(new T.PlaneGeometry(1.25, .98), shadowMaterial);
+  shade.name = 'Soft contact shadow';
+  shade.position.y = .006;
+  shade.rotation.x = -Math.PI / 2;
+  root.add(shade);
+
+  let phase = 0;
+  let blend = 1;
+
+  function pose(distance: number, running: boolean, delta: number, reducedMotion: boolean) {
+    const wasMoving = blend > 0;
+    if (!wasMoving && (distance === 0 || reducedMotion)) return false;
+    phase = (phase + distance / (running ? 1.75 : 1.26)) % 1;
+    const target = Number(distance > 0 && !reducedMotion);
+    blend = reducedMotion ? 0 : T.MathUtils.lerp(blend, target, 1 - Math.exp(-delta * 18));
+    if (blend < .008) blend = 0;
+    const wave = phase * Math.PI * 2;
+    hips.position.y = .797 - blend * ((running ? .081 : .05) - Math.cos(2 * wave) * .017);
+    torso.rotation.set((running ? .12 : .04) * blend, Math.sin(wave) * .09 * blend, Math.cos(wave) * .037 * blend);
+    head.rotation.y = -torso.rotation.y * .65;
+
+    for (const [i, { upper, lower, foot }] of legs.entries()) {
+      const t = (phase + i * .5) % 1;
+      const stance = .54;
+      const swing = T.MathUtils.clamp((t - stance) / (1 - stance), 0, 1);
+      const z = (t < stance ? 1 - 2 * t / stance : -Math.cos(Math.PI * swing)) * (running ? .41 : .32) * blend;
+      const lift = Math.sin(Math.PI * swing) * (running ? .235 : .143) * blend;
+      const drop = hips.position.y - ankleHeight - lift;
+      const reach = Math.min(Math.hypot(drop, z), thigh + shin - .001);
+      upper.rotation.x = -Math.atan2(z, drop) - Math.acos(T.MathUtils.clamp((thigh ** 2 + reach ** 2 - shin ** 2) / (2 * thigh * reach), -1, 1));
+      lower.rotation.x = Math.PI - Math.acos(T.MathUtils.clamp((thigh ** 2 + shin ** 2 - reach ** 2) / (2 * thigh * shin), -1, 1));
+      foot.rotation.x = -(upper.rotation.x + lower.rotation.x);
+      arms[i].rotation.x = z * (running ? 1.65 : 1.25);
+    }
+    return true;
+  }
+
+  function place(x: number, y: number, z: number, floor: number, yaw: number, cameraDistance: number) {
+    root.position.set(x, floor, z);
+    body.position.y = y - floor;
+    body.rotation.y = yaw;
+    body.visible = cameraDistance > .88;
+  }
+
+  pose(0, false, 0, true);
+  return { root, pose, place };
+}
