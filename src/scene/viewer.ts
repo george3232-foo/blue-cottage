@@ -6,6 +6,7 @@ import { createNeighbourhood } from './neighbourhood';
 import { point, type XYZ } from './geometry';
 import { createTownWalk, type WalkInput } from './town-walk';
 import { createWalkWorld } from './walk-world';
+import { createDepthOfField } from './depth-of-field';
 
 function view(target: XYZ, offset: XYZ, span: [number, number]) {
   return { target: point(target), position: point(target).add(point(offset)), span };
@@ -116,6 +117,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   scene.fog = fog;
   stage.dataset.scene = 'town';
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.5));
+  const renderDepthOfField = createDepthOfField(renderer, mobile);
 
   const camera = new T.OrthographicCamera(-8.5, 8.5, 4.78, -4.78, .1, 240);
   camera.position.copy(presets.town.position);
@@ -207,7 +209,11 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       const height = (1 - horizon.set(0, 0, -.21).project(camera).y) * 50;
       stage.style.setProperty('--horizon', `${T.MathUtils.clamp(height, 55, 98).toFixed(2)}%`);
     }
-    renderer.render(scene, activeCamera());
+    if (renderDepthOfField && (mode === 'walk' || (!exploded && lastPreset !== 'map'))) {
+      renderDepthOfField(scene, activeCamera(), controls.target);
+    } else {
+      renderer.render(scene, activeCamera());
+    }
     needsRender = false;
   }
 
