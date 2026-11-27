@@ -135,7 +135,7 @@ export function gazebo(parent: T.Group, m: Materials) {
       const width = Math.max(.16, 2.19 * (1 - t));
       const cols = Math.max(1, Math.round(width / .33));
       for (let col = 0; col < cols; col++) {
-        box(side, 'Separate terra-cotta gazebo tile', [width / cols - .015, .102, .46], [(col + .5 - cols / 2) * width / cols, y + .071, z], m.tile, tint[Math.floor(rng() * 4)], .028).rotation.x = .44;
+        box(side, 'Separate terra-cotta gazebo tile', [width / cols - .015, .102, .46], [(col + .5 - cols / 2) * width / cols, y + .071, z], m.tile, tint[Math.floor(rng() * 4)], .028).rotation.x = .36;
       }
     }
     tube(parent, 'Gazebo corner cap', [loc(facet, 2.82, 3.36), loc(facet, 1.42, 4.08), loc(facet, .11, 4.68)], .066, m.tile, 0xb8643b);

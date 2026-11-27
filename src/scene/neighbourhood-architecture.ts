@@ -124,10 +124,12 @@ export function pitchedRoof(parent: T.Group, m: Materials, w: number, d: number,
       let x = 0;
       for (let col = 0; col <= cols && x < span - .025; col++) {
         const width = Math.min(span - x, span / cols * (col === 0 && row % 2 ? .51 : 1));
-        const center = start.clone().addScaledVector(right, x + width / 2).addScaledVector(normal, .057 - t * .02);
-        const tile = box(roof, 'Overlapping soft-edged roof tile', [Math.max(.043, width - .018), .101, length / rows + .071], center.toArray(), m.tile, palette[Math.floor(rng() * 4)], .030);
+        const center = start.clone().addScaledVector(right, x + width / 2).addScaledVector(normal, .057);
+        const tile = box(roof, 'Overlapping soft-edged roof tile', [width - .018, .101, length / rows + .071], center.toArray(), m.tile, palette[Math.floor(rng() * 4)], .030);
         tile.quaternion.copy(rotation);
         tile.rotateY((rng() - .5) * .026);
+        // Lift the downslope lip so it laps over the course below with clearance.
+        tile.rotateX(-.10);
         x += width;
       }
     }

@@ -106,7 +106,7 @@ function buildRoof(roof: T.Group, m: Materials) {
     const thickness = .22;
     for (const side of [-1, 1]) {
       box(roof, 'Parapet front and rear course', [w, h, thickness], [0, y, side * (d - thickness) / 2], m.tile, color, .045);
-      box(roof, 'Parapet return course', [thickness, h, d - thickness * 1.55], [side * (w - thickness) / 2, y, 0], m.tile, color, .043);
+      box(roof, 'Parapet return course', [thickness, h, d - 2 * thickness], [side * (w - thickness) / 2, y, 0], m.tile, color, .043);
     }
   }
   box(roof, 'Solid front sign fascia', [5.22, .62, .20], [0, 4.69, 2.17], m.wood, 0x9b5f44, .052);

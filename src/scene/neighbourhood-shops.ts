@@ -57,7 +57,7 @@ function display(parent: T.Group, m: Materials, trade: Trade, x: number, z: numb
   pane.position.set(0, 1.79, .058);
   bay.add(pane);
   for (const xx of [-w / 2, 0, w / 2]) box(bay, 'Solid display mullion', [.084, 2.32, .181], [xx, 1.77, .072], m.wood, trim, .023);
-  for (const y of [.68, 2.42, 2.91]) box(bay, 'Shopfront sash rail', [w + .13, .096, .22], [0, y, .08], m.wood, trim, .019);
+  for (const y of [2.42, 2.91]) box(bay, 'Shopfront sash rail', [w + .13, .096, .22], [0, y, .08], m.wood, trim, .019);
   box(bay, 'Deep display window ledge', [w + .13, .146, .32], [0, .66, .115], m.wood, trim, .025);
   box(bay, 'Panelled bulkhead below glass', [w + .08, .60, .16], [0, .332, -.01], m.wood, trim, .029);
   for (const side of [-1, 1]) box(bay, 'Raised stallriser panel', [w * .41, .356, .055], [side * w * .235, .34, .093], m.wood, trim, .028);
@@ -67,7 +67,7 @@ function display(parent: T.Group, m: Materials, trade: Trade, x: number, z: numb
     const amount = Math.floor(w / (trade === 'books' ? .165 : .33));
     for (let i = 0; i < amount; i++) goods(bay, m, trade, [(i - (amount - 1) / 2) * (w - .37) / amount, y, rackZ + .175], i + row * 3);
   }
-  for (const side of [-1, 1]) box(bay, 'Shelf support', [.07, 1.67, .37], [side * (w - .26) / 2, 1.52, rackZ - .05], m.wood, timber, .018);
+  for (const side of [-1, 1]) box(bay, 'Shelf support', [.07, 1.67, .37], [side * (w - .30) / 2, 1.52, rackZ - .05], m.wood, timber, .018);
 }
 
 function awning(parent: T.Group, m: Materials, cfg: Shop, z: number) {
@@ -82,7 +82,7 @@ function awning(parent: T.Group, m: Materials, cfg: Shop, z: number) {
     for (let i = 0; i < count; i++) {
       const x = center + (i + .5 - count / 2) * span / count;
       const shade = canopy[i % canopy.length];
-      box(parent, 'Soft canvas awning stripe', [span / count + .003, .055, depth / Math.cos(angle)], [x, awningY + .02, z + depth / 2], m.tile, shade, .017).rotation.x = angle;
+      box(parent, 'Soft canvas awning stripe', [span / count - .004, .055, depth / Math.cos(angle)], [x, awningY + .02, z + depth / 2], m.tile, shade, .017).rotation.x = angle;
       box(parent, 'Stitched awning valance', [span / count - .008, .185 + (i % 2) * .027, .054], [x, awningY - Math.tan(angle) * depth / 2 - .065, z + depth], m.tile, shade, .025);
     }
     for (const x of [center - span * .43, center + span * .43]) {
@@ -216,10 +216,12 @@ export function buildShop(parent: T.Group, m: Materials, cfg: Shop) {
   const { w, d, h, wall, trim, id } = cfg;
   const z = d / 2;
   const seed = Math.round(cfg.at[0] * -417);
-  box(parent, 'Fitted timber shop floor', [w, .17, d], [0, .04, 0], m.wood, 0xad825f, .025);
-  box(parent, 'Full rear plaster wall', [w, h, .26], [0, h / 2, -z + .13], m.tile, wall, .047);
+  const sideWall = .24, rearWall = .26;
+  const insideWidth = w - 2 * sideWall;
+  box(parent, 'Fitted timber shop floor', [insideWidth, .17, d - rearWall], [0, .04, rearWall / 2], m.wood, 0xad825f, .025);
+  box(parent, 'Full rear plaster wall', [insideWidth, h, rearWall], [0, h / 2, -z + rearWall / 2], m.tile, wall, .047);
   for (const side of [-1, 1]) {
-    box(parent, 'Side plaster wall', [.24, h, d - .22], [side * (w / 2 - .12), h / 2, -.11], m.tile, side > 0 ? wall : new T.Color(wall).multiplyScalar(.88), .044);
+    box(parent, 'Side plaster wall', [sideWall, h, d], [side * (w - sideWall) / 2, h / 2, 0], m.tile, side > 0 ? wall : new T.Color(wall).multiplyScalar(.88), .044);
     for (const x of [side * (w / 2 - .14), side * .69]) {
       box(parent, 'Shopfront capital and pilaster', [.252, 3.05, .34], [x, 1.53, z -.06], m.wood, trim, .045);
       box(parent, 'Pilaster plinth', [.32, .195, .36], [x, .158, z + .006], m.wood, trim, .024);
@@ -229,7 +231,7 @@ export function buildShop(parent: T.Group, m: Materials, cfg: Shop) {
     wallLamp(parent, m, [side * (w / 2 - .16), 2.77, z + .10]);
   }
   entrance(parent, m, 0, z - .106, trim, trim, 2.83, 1.13);
-  box(parent, 'Solid upper block with plaster return', [w, h - 3.08, d], [0, (h + 3.08) / 2, 0], m.tile, wall, .060);
+  box(parent, 'Solid upper plaster block between the walls', [insideWidth, h - 3.08, d - rearWall], [0, (h + 3.08) / 2, rearWall / 2], m.tile, wall, .060);
   box(parent, 'Raised shop fascia', [w + .112, .77, .225], [0, 3.58, z + .07], m.wood, trim, .036);
   sign(parent, m, cfg.name.toUpperCase(), cfg.tagline, [0, 3.58, z + .199], w - .72, .681, cfg.fascia, { fascia: true, ink: '#fff6dc' });
   awning(parent, m, cfg, z + .033);
@@ -257,17 +259,19 @@ export function buildShop(parent: T.Group, m: Materials, cfg: Shop) {
   } else {
     cornice(parent, m, w, d, h - .04, id === 'toy' ? 0xa35d69 : trim);
     box(parent, 'Recessed standing roof deck', [w - .31, .09, d - .32], [0, h + .087, 0], m.stone, 0x5e6d69, .021);
+    const endDepth = .19, endZ = z + .035;
     for (const side of [-1, 1]) {
-      box(parent, 'Roof side coping', [.195, .30, d + .33], [side * w / 2, h + .23, 0], m.tile, wall, .033);
-      box(parent, 'Roof end coping', [w + .24, .30, .19], [0, h + .23, side * z], m.tile, wall, .033);
+      box(parent, 'Roof side coping', [.195, .30, 2 * endZ - endDepth], [side * w / 2, h + .23, 0], m.tile, wall, .033);
+      box(parent, 'Roof end coping', [w + .195, .30, endDepth], [0, h + .23, side * endZ], m.tile, wall, .033);
     }
     if (cfg.roof === 'stepped') {
-      for (let i = 0; i < 2; i++) box(parent, 'Stepped toy-shop silhouette', [w - i * 1.14, .23, .28], [0, h + .23 + i * .19, z], m.tile, i % 2 ? 0xbc727e : wall, .049);
+      box(parent, 'Raised base of the stepped parapet', [w, .12, .23], [0, h + .39, endZ], m.tile, wall, .037);
+      box(parent, 'Upper step of the parapet', [w - 1.14, .12, .19], [0, h + .49, endZ], m.tile, 0xbc727e, .037);
     }
     if (cfg.roof === 'sawtooth') {
       for (const x of [-1.23, 1.23]) {
         box(parent, 'Garden shop glazed clerestory', [1.45, .68, .12], [x, h + .45, -.91], m.glass, 0x6a8e87, .033);
-        for (const dx of [-.68, 0, .68]) box(parent, 'Clerestory frame', [.068, .74, .15], [x + dx, h + .48, -.86], m.wood, trim, .014);
+        for (const dx of [-.68, 0, .68]) box(parent, 'Clerestory frame', [.068, .76, .15], [x + dx, h + .48, -.86], m.wood, trim, .014);
         box(parent, 'Asymmetric clerestory roof', [1.59, .116, 1.40], [x, h + .54, -.25], m.copper, 0x66887c, .029).rotation.x = -.44;
       }
     } else {

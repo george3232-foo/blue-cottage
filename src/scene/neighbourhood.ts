@@ -10,7 +10,7 @@ import { bicycle, scooter } from './neighbourhood-cycles';
 import { buildFlats, buildHome, flats, homes, workshop } from './neighbourhood-homes';
 import { gazebo, greens, makeFountain, market, parkGrounds, playground, type Motion } from './neighbourhood-park';
 import { buildShop, shops } from './neighbourhood-shops';
-import { buildStreets, cobbles, curbFittings, shelter, stopSign, streetLamp, wasteBin } from './neighbourhood-streets';
+import { buildStreets, cobbles, curbFittings, highStreetWalkBack, shelter, stopSign, streetLamp, wasteBin, westLoopWalkEdge } from './neighbourhood-streets';
 import type { WalkWorld } from './walk-world';
 
 function finishLot(group: T.Group, moving: T.Group[] = []) {
@@ -50,7 +50,7 @@ function plantedMargins(parent: T.Group, m: Materials) {
   const rng = random(29166);
   const plots = [
     [-28.0, -14.68, 20.2, 10.36, 0x8c9b56], [-6.45, -15.3, 20.45, 12.45, 0x96a051], [24.02, -15.29, 29.65, 13.82, 0x889f51],
-    [-23.0, -.01, 30.27, 8.7, 0xa19f5d], [4.02, -5.31, 14.56, 3.65, 0x8e9b4f], [23.8, -.51, 25.9, 7.1, 0x939f56],
+    [-23.0, -.01, 30.27, 8.7, 0xa19f5d], [3.795, -5.31, 14.11, 3.65, 0x8e9b4f], [23.8, -.51, 25.9, 7.1, 0x939f56],
     [-25.32, 23.73, 23.98, 17.48, 0x969b60], [34.67, 23.97, 5.89, 15.97, 0x8da05b],
     [-24.08, 40.52, 23.9, 1.36, 0x849851], [6.13, 40.64, 20.9, 1.3, 0x8e9b50], [26.55, 40.58, 11.5, 1.38, 0x829a50],
   ];
@@ -150,8 +150,12 @@ export function createNeighbourhood(m: Materials, walkWorld: WalkWorld) {
   place('market-greenery', 'Street gardens and trees', 'Landscape', 'Pressed-clay lawns, rounded street trees, and little perennial beds soften the spaces between buildings.', [0, 0, 0], g => plantedMargins(g, m));
   place('harbor', 'The waterfront', 'Waterfront', 'Two sailboats ride along the rocky shore just beyond the garden lanes.', [0, 0, 0], g => waterfront(g, m));
   for (const cfg of shops) place(cfg.id, cfg.name, 'Independent shop', cfg.story, cfg.at, g => {
-    const extra = cfg.id === 'bakery' || cfg.id === 'flowers' ? 2.0 : 2.24;
-    cobbles(g, m, 0, cfg.d / 2 + extra / 2, cfg.w + .42, extra, .57, cfg.name.length * 103, .010);
+    const front = cfg.d / 2;
+    let extra = 2.24;
+    if (cfg.id === 'bakery' || cfg.id === 'flowers') extra = westLoopWalkEdge - (cfg.at[0] + front);
+    if (cfg.id === 'toy' || cfg.id === 'grocer') extra = highStreetWalkBack - (cfg.at[2] + front);
+    if (cfg.id === 'books') extra = 1.54; // Meet the paving in Market Court.
+    cobbles(g, m, 0, front + extra / 2, cfg.w + .42, extra, .57, cfg.name.length * 103, .010);
     buildShop(g, m, cfg);
   }, cfg.yaw);
   for (const cfg of homes) place(cfg.id, cfg.name, 'Garden Lane', cfg.story, cfg.at, g => buildHome(g, m, cfg), cfg.yaw);

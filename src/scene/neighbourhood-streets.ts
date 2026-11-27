@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { box, cylinder, mesh, random, type XYZ } from './geometry';
+import { box, cylinder, mesh, random, surfacePatch, type XYZ } from './geometry';
 import type { Materials } from './materials';
 import { bar, bench, cream, fixture, iron, pebble, pot, sign, timber, tube } from './neighbourhood-craft';
 
@@ -13,9 +13,14 @@ export const townMax = 41.3;
 export const townBack = -25.2;
 export const townFront = 41.6;
 export const townGround = -.14;
+export const highStreetWalkBack = 4.65;
+export const westLoopWalkEdge = -14.08;
 
 const curbTints = [0xb8a38d, 0xc6b49e, 0xcfb9a0, 0xbba991, 0xd3c1a6];
 const paint = 0xead8b8;
+const stopBarOffset = 1.50;
+const stopBarDepth = .129;
+const crossingReach = stopBarOffset + stopBarDepth / 2;
 
 export function cobbles(parent: T.Group, m: Materials, x: number, z: number, w: number, d: number, cell: number, seed: number, height = .009) {
   const rng = random(seed);
@@ -43,12 +48,11 @@ function kerb(parent: T.Group, m: Materials, a: XYZ, b: XYZ, seed: number) {
   }
 }
 
-function asphalt(parent: T.Group, m: Materials, x: number, z: number, w: number, d: number) {
-  const geom = new T.PlaneGeometry(w, d);
-  const uv = geom.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 5, uv.getY(i) * d / 5);
-  const road = mesh(parent, 'Laid asphalt with fine aggregate', geom, m.stone, [x, -.132, z], 0x696768);
-  road.rotation.x = -Math.PI / 2;
+function asphalt(parent: T.Group, m: Materials, west: number, east: number, north: number, south: number) {
+  const geom = surfacePatch(1, 1, (u, v) => [T.MathUtils.lerp(west, east, u), -.132, T.MathUtils.lerp(south, north, v)]);
+  const { uv, position } = geom.attributes;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i) / 5, -position.getZ(i) / 5);
+  mesh(parent, 'Laid asphalt with fine aggregate', geom, m.stone, [0, 0, 0], 0x696768);
 }
 
 function marking(parent: T.Group, m: Materials, x: number, z: number, w: number, d: number, color = paint) {
@@ -59,7 +63,7 @@ function crossing(parent: T.Group, m: Materials, x: number, z: number, yaw: numb
   const g = fixture(parent, 'Zebra crossing with stop bars', [x, 0, z], yaw);
   const count = Math.round(width / .72);
   for (let i = 0; i < count; i++) marking(g, m, (i - (count - 1) / 2) * width / count, 0, .413, 2.19, i % 4 === 1 ? 0xdecbb0 : paint);
-  for (const side of [-1, 1]) marking(g, m, side * width / 4, side * 1.50, width / 2, .129);
+  for (const side of [-1, 1]) marking(g, m, side * width / 4, side * stopBarOffset, width / 2, stopBarDepth);
 }
 
 function utilityCover(parent: T.Group, m: Materials, x: number, z: number, square: boolean) {
@@ -73,51 +77,73 @@ function utilityCover(parent: T.Group, m: Materials, x: number, z: number, squar
     for (let i = 0; i < 5; i++) {
       const l = .62 - Math.abs(i - 2) ** 2 * .066;
       box(g, 'Cast chequer pattern', [l, .014, .029], [0, .033, (i - 2) * .111], m.iron, 0x454849, .006);
-      box(g, 'Cast chequer pattern', [.029, .014, l], [(i - 2) * .111, .033, 0], m.iron, 0x454849, .006);
+      box(g, 'Cast chequer pattern', [.029, .014, l], [(i - 2) * .111, .026, 0], m.iron, 0x454849, .006);
     }
   }
 }
 
 export function buildStreets(parent: T.Group, m: Materials) {
   const mainZ = (streetNear + streetFar) / 2;
+  const harborStreet = 33.63;
+  const westLaneEnd = -7.64;
+  const eastRoadEdge = 36.705;
   box(parent, 'Coastal clay landform', [townMax - townMin, 1.40, townFront - townBack], [(townMin + townMax) / 2, townGround - .7, (townBack + townFront) / 2], m.stone, 0xb7a183, .40);
-  asphalt(parent, m, .4, mainZ, 81.8, streetFar - streetNear);
-  asphalt(parent, m, -9.63, 25.07, 6.47, 23.82);
-  asphalt(parent, m, 27.89, 25.07, 6.76, 23.82);
-  asphalt(parent, m, .4, 36.72, 81.8, 6.18);
-  asphalt(parent, m, -22.06, -8.90, 34.9, 2.52);
-  asphalt(parent, m, 22.22, -5.52, 32.5, 2.37);
-  asphalt(parent, m, 38.51, -1.56, 3.61, 17.8);
-  asphalt(parent, m, -38.6, -.51, 3.15, 14.2);
-  asphalt(parent, m, -38.9, 24.54, 3.12, 22.7);
-  asphalt(parent, m, 38.92, 22.94, 3.91, 24.59);
+  // Join the side streets at the edges of the two continuous east–west roads.
+  asphalt(parent, m, townMin, townMax, streetNear, streetFar);
+  asphalt(parent, m, townMin, townMax, harborStreet, 39.81);
+  asphalt(parent, m, -12.865, -6.395, streetFar, harborStreet);
+  asphalt(parent, m, 24.51, 31.27, streetFar, harborStreet);
+  asphalt(parent, m, -40.46, -37.34, streetFar, harborStreet);
+  asphalt(parent, m, 36.965, 40.875, streetFar, harborStreet);
+  asphalt(parent, m, -40.175, -37.025, westLaneEnd, streetNear);
+  asphalt(parent, m, -39.51, -4.61, -10.16, westLaneEnd);
+  asphalt(parent, m, eastRoadEdge, 40.315, -10.46, streetNear);
+  asphalt(parent, m, 5.97, eastRoadEdge, -6.705, -4.335);
 
-  for (const [x, z, w, d] of [[-16.41, 5.61, 30.0, 1.90], [30.17, 5.64, 20.15, 1.98], [-25.21, 14.01, 24.67, 1.61], [8.98, 14.01, 30.20, 1.62], [35.66, 14.01, 8.61, 1.61], [-7.25, 24.12, 1.66, 19.4], [23.72, 24.12, 1.61, 19.4], [9.05, 32.88, 30.20, 1.56], [-13.48, 23.90, 1.20, 18.16], [31.88, 24.20, 1.22, 18.85], [-25.18, 32.86, 24.5, 1.59], [35.66, 32.86, 8.61, 1.59], [-21.7, -7.31, 30.1, .86], [21.6, -4.03, 31.2, .89]]) {
+  const sidewalks = [
+    [-16.41, 5.61, 30.0, 1.90], [30.17, highStreetWalkBack + .99, 20.15, 1.98],
+    [-25.21, 14.01, 24.67, 1.61], [8.98, 14.01, 30.20, 1.62], [35.66, 14.01, 8.61, 1.61],
+    [-7.25, 24.12, 1.66, 19.4], [23.72, 23.46, 1.61, 17.28],
+    [westLoopWalkEdge + .60, 23.44, 1.20, 17.23], [31.88, 23.44, 1.22, 17.23],
+    // Little Saffron's terrace supplies the sidewalk between these two runs.
+    [-33.42, 32.86, 8.02, 1.59], [-17.06, 32.86, 8.26, 1.59],
+    [9.05, 32.88, 30.20, 1.56], [35.66, 32.86, 8.61, 1.59],
+    [34.89, 15.49, 4.80, 1.35], // Deeper sidewalk behind the bus shelter.
+    [-21.7, -7.31, 30.1, .86], [21.6, -4.03, 31.2, .89],
+  ];
+  for (const [x, z, w, d] of sidewalks) {
     cobbles(parent, m, x, z, w, d, .61, Math.round((x + 42) * 81 + z));
   }
   // The preserved cottage sidewalk supplies the central north curb. East and west runs tie into it.
-  kerb(parent, m, [-39.55, 0, 6.57], [-15.94, 0, 6.57], 40);
-  kerb(parent, m, [21.94, 0, 6.57], [40.24, 0, 6.57], 41);
+  kerb(parent, m, [-39.55, 0, 6.57], [-16, 0, 6.57], 40);
+  kerb(parent, m, [22, 0, 6.57], [40.24, 0, 6.57], 41);
   for (const [a, b] of [[-37.4, -12.91], [parkWest + .20, parkEast - .20], [31.35, 36.8]]) {
     for (const z of [streetFar + .133, parkSouth - .101]) kerb(parent, m, [a, 0, z], [b, 0, z], Math.floor(Math.abs(a) * 13 + z));
   }
   for (const x of [-13.0, parkWest + .12, parkEast - .12, 31.36]) kerb(parent, m, [x, 0, 13.36], [x, 0, 33.49], Math.floor(x * 31));
+  const mainCrossings = [-13.92, -5.14, 22.94, 32.34];
+  const harborCrossings = [-14.46, 32.60];
+  const sideCrossings = [14.74, 31.93];
+  const clearOfCrossings = (center: number, length: number, crossings: number[]) =>
+    crossings.every(at => Math.abs(at - center) > crossingReach + length / 2 + .04);
   for (let x = -36; x <= 38; x += 3.25) {
     if (x < -13.7 || (x > -5.4 && x < 23.45) || x > 32.3) {
-      marking(parent, m, x, mainZ, 1.43, .113);
-      marking(parent, m, x, 36.75, 1.43, .113);
+      if (clearOfCrossings(x, 1.43, mainCrossings)) marking(parent, m, x, mainZ, 1.43, .113);
+      if (clearOfCrossings(x, 1.43, harborCrossings)) marking(parent, m, x, 36.75, 1.43, .113);
     }
   }
   for (const x of [-9.62, 27.88]) {
-    for (let z = 16.8; z <= 30; z += 3.25) marking(parent, m, x, z, .105, 1.40);
+    for (let z = 16.8; z <= 30; z += 3.25) {
+      if (clearOfCrossings(z, 1.40, sideCrossings)) marking(parent, m, x, z, .105, 1.40);
+    }
   }
-  for (const x of [-13.92, -5.14, 22.94, 32.34]) crossing(parent, m, x, mainZ, Math.PI / 2);
+  for (const x of mainCrossings) crossing(parent, m, x, mainZ, Math.PI / 2);
   for (const x of [-9.65, 27.87]) {
-    for (const z of [14.74, 31.93]) crossing(parent, m, x, z, 0, 5.32);
-    crossing(parent, m, x + (x > 0 ? 4.73 : -4.81), 36.73, Math.PI / 2);
+    for (const z of sideCrossings) crossing(parent, m, x, z, 0, 5.32);
   }
-  for (const x of [-30.5, 10.4, 35.6]) {
-    for (const dx of [-2.03, 2.03]) marking(parent, m, x + dx, 7.35, .105, 1.13);
+  for (const x of harborCrossings) crossing(parent, m, x, 36.73, Math.PI / 2);
+  for (const x of [-30.5, 10.4, 36.03]) {
+    for (const dx of [-2.03, 2.03]) marking(parent, m, x + dx, 7.325, .105, 1.08);
     marking(parent, m, x, 7.92, 4.14, .105);
   }
   for (const [x, z] of [[-24, 9.72], [-2.36, 10.42], [17.76, 9.53], [-9.11, 23.64], [28.3, 27.0], [10.83, 35.87], [34.30, 10.4]]) utilityCover(parent, m, x, z, false);
@@ -163,7 +189,6 @@ export function wasteBin(parent: T.Group, m: Materials, at: XYZ, tint: number) {
 
 export function shelter(parent: T.Group, m: Materials) {
   const w = 4.42;
-  cobbles(parent, m, 0, 0, w + .89, 2.6, .56, 239);
   const glass = new T.MeshPhysicalMaterial({ color: 0xb2e2e2, roughness: .23, transparent: true, opacity: .22, depthWrite: false, side: T.DoubleSide });
   for (const x of [-w / 2, 0, w / 2]) {
     for (const z of [-.79, .78]) bar(parent, 'Transit shelter steel column', [x, .038, z], [x, 2.57, z], .055, m.iron, iron);

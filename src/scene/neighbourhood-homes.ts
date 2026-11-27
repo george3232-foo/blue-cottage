@@ -49,8 +49,12 @@ export function buildHome(parent: T.Group, m: Materials, cfg: Home) {
   const seed = cfg.id.charCodeAt(0) * 128;
   const duplex = form === 'duplex';
   const siding = form === 'saltbox' || form === 'front gable';
-  box(parent, 'Plastered and timber house shell', [w, h, d], [0, h / 2, 0], siding ? m.wood : m.tile, wall, .076);
-  if (duplex) box(parent, 'Sage half of the duplex', [w / 2, h, d + .015], [w / 4, h / 2, .006], m.tile, 0x8ca884, .046);
+  if (duplex) {
+    box(parent, 'Apricot half of the duplex', [w / 2, h, d], [-w / 4, h / 2, 0], m.tile, wall, .046);
+    box(parent, 'Sage half of the duplex', [w / 2, h, d], [w / 4, h / 2, 0], m.tile, 0x8ca884, .046);
+  } else {
+    box(parent, 'Plastered and timber house shell', [w, h, d], [0, h / 2, 0], siding ? m.wood : m.tile, wall, .076);
+  }
   box(parent, 'Plinth under skirt bricks', [w + .11, .43, d + .11], [0, .22, 0], m.stone, 0x9e8268, .041);
   brickCourses(parent, m, w + .10, d + .10, .13, 2, [0xb08d71, 0xa58062, 0xbc9878]);
   if (siding) {
