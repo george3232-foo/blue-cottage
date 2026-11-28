@@ -134,6 +134,8 @@ function cabin(parent: T.Group, lower: CabinSection, upper: CabinSection, color:
     box(parent,'Dark runabout cabin floor',[.710,.075,1.24],[0,.674,-.140],rubber,0x333035,.045);
     box(parent,'Runabout dashboard',[.921,.132,.291],[0,.884,.444],rubber,fasciaBlack,.037);
     const steering = fixture(parent,'Interior steering wheel',[-.259,.932,.268]);
+    steering.userData.rimRadius = .121;
+    fixture(parent, 'Driver seat mount', [-.258,.79,-.230]).userData.scale = .56;
     const steeringRing = new T.TorusGeometry(.121,.017,7,22).rotateX(-.21);
     mesh(steering,'Runabout steering rim',steeringRing,rubber,[0,0,0],tireBlack);
     box(steering,'Runabout steering hub',[.081,.059,.027],[0,0,0],rubber,fasciaBlack,.017);
@@ -147,6 +149,13 @@ function cabin(parent: T.Group, lower: CabinSection, upper: CabinSection, color:
   }
 
   const middle = (upper.front + upper.rear) / 2;
+  const seatY = .707;
+  fixture(parent, 'Driver seat mount', [-.28,seatY,.02]).userData.scale = (upper.y - seatY - .05) / .94;
+  const steering = fixture(parent,'Interior steering wheel',[-.28,.986,lower.front-.29]);
+  steering.rotation.x = -.22;
+  steering.userData.rimRadius = .13;
+  mesh(steering,'Steering wheel rim',new T.TorusGeometry(.13,.017,7,16),rubber,[0,0,0],tireBlack);
+  box(steering,'Steering wheel hub',[.123,.036,.024],[0,0,0],rubber,tireBlack,.01);
   const roof = surfacePatch(64, 8, (u, v) => {
     const edge = u * 8, face = Math.min(7, Math.floor(edge));
     const [x, y, z] = cabinOutline(upper, face, edge - face);

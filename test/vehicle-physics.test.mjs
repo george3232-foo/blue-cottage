@@ -113,6 +113,33 @@ test('pedestrian impacts let the vehicle continue and scale from a stumble to a 
   assert.equal(strike(12, true).flail, 0);
 });
 
+test('an ejected rider starts above the ground and recovers where they land', () => {
+  let bodyLift = 0;
+  const rider = trackPedestrian({ place() {}, pose() {}, impactPose: (_yaw, _tilt, lift) => { bodyLift = lift; } });
+  rider.launch({ x: 0, z: 0, floor: 0, seatHeight: 1, yaw: 0, vx: 4, vz: 5 });
+  let vehicleNearby = true;
+  const space = { ground: () => 0, blocked: (_x, _y, z) => z > .7, approaching: () => vehicleNearby };
+  rider.recover(1 / 60, false, space);
+  assert.ok(bodyLift > .2);
+  for (let i = 0; i < 140; i++) assert.equal(rider.recover(1 / 60, false, space), true);
+  const landed = { ...rider.point };
+  assert.ok(landed.x > .8 && landed.z > .4 && landed.z <= .7);
+  vehicleNearby = false;
+  for (let i = 0; i < 50; i++) rider.recover(1 / 60, false, space);
+  assert.equal(rider.recover(1 / 60, false, space), false);
+  assert.deepEqual(rider.point, landed);
+});
+
+test('an ejected rider can get up after a stopped vehicle blocks their landing', () => {
+  const rider = trackPedestrian({ place() {}, pose() {}, impactPose() {} });
+  const vehicleAt = (x, _y, _z, reach) => Math.abs(x) < .8 + reach;
+  const space = { ground: () => 0, blocked: () => false, approaching: vehicleAt, vehicleAt };
+  rider.launch({ x: 0, z: 0, floor: 0, seatHeight: 1, yaw: 0, vx: 1, vz: 0 });
+  for (let i = 0; i < 240; i++) rider.recover(1 / 60, false, space);
+  assert.equal(rider.recover(1 / 60, false, space), false);
+  assert.ok(rider.point.x >= 1.17);
+});
+
 test('a fast car remains on the near side of a narrow blocker under sustained throttle', () => {
   const state = car({ speed: 38 });
   const wall = box(car({ z: 4 }), 5, .025);

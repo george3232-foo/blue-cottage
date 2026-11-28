@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Materials } from './materials';
 import { townGround } from './neighbourhood-streets';
+import { trackPedestrian, type Pedestrian, type PedestrianSpace, type RiderFall } from './pedestrian-impact';
 import { createTownCharacter } from './town-character';
 import type { VehicleState } from './vehicle-physics';
 import type { WalkWorld } from './walk-world';
@@ -34,6 +35,7 @@ export function createTownWalk(world: WalkWorld, materials: Materials, origin: T
   let chaseSpeed = 0;
   let draggingAt = 0;
   let driving = false;
+  let fall: Pedestrian | undefined;
   let dirty = true;
   const position = new T.Vector3(x, floor, z);
   const lastOrigin = origin.clone();
@@ -103,7 +105,7 @@ export function createTownWalk(world: WalkWorld, materials: Materials, origin: T
       const lead = speedCamera && !reducedMotion ? vehicle.steer * Math.min(.38, Math.abs(vehicle.speed) * .038) : 0;
       const turn = T.MathUtils.euclideanModulo(Math.PI - vehicle.yaw + driveOrbit - chaseYaw - lead + Math.PI, Math.PI * 2) - Math.PI;
       chaseYaw += reducedMotion ? turn : turn * (1 - Math.exp(-delta * 5.4));
-    } else {
+    } else if (!fall) {
       if (jumpQueued && grounded) {
         verticalSpeed = 4.6;
         grounded = false;
@@ -150,7 +152,7 @@ export function createTownWalk(world: WalkWorld, materials: Materials, origin: T
     }
     jumpQueued = false;
     const travelled = Math.hypot(x - oldX, z - oldZ);
-    if (!driving && travelled > .00001) desiredHeading = Math.atan2(x - oldX, z - oldZ);
+    if (!driving && !fall && travelled > .00001) desiredHeading = Math.atan2(x - oldX, z - oldZ);
     const turn = T.MathUtils.euclideanModulo(desiredHeading - heading + Math.PI, 2 * Math.PI) - Math.PI;
     heading += reducedMotion || Math.abs(turn) < .002 ? turn : turn * (1 - Math.exp(-delta * 18));
 
@@ -179,7 +181,7 @@ export function createTownWalk(world: WalkWorld, materials: Materials, origin: T
     cameraArm = reducedMotion || clear - cameraArm < .004 ? clear : T.MathUtils.damp(cameraArm, clear, 10, delta);
     const changed = dirty || changedMode || originChanged || travelled > 0 || y !== oldY || heading !== oldHeading ||
       cameraArm !== oldArm || chaseSpeed !== oldChaseSpeed || Math.abs(chaseYaw - oldChaseYaw) > .00001;
-    const animated = !driving && character.pose(grounded ? travelled : 0, jogging, delta, reducedMotion);
+    const animated = !driving && !fall && character.pose(grounded ? travelled : 0, jogging, delta, reducedMotion);
     if (changed) {
       const ahead = driving ? 1.95 + long*.21 + chaseSpeed*2.12 : .96;
       const fov = (camera.aspect < .85 ? 62 : 51) + (driving ? chaseSpeed * 7 : 0);
@@ -191,7 +193,7 @@ export function createTownWalk(world: WalkWorld, materials: Materials, origin: T
       camera.lookAt(lookAt.set(x + sin * ahead - origin.x, y + (driving ? 1.10 + long*.14 : 1.39), z - cos * ahead - origin.z));
       camera.updateMatrixWorld();
       position.set(x, y, z);
-      if (!driving) character.place(x - origin.x, y, z - origin.z, floor, heading, cameraArm);
+      if (!driving && !fall) character.place(x - origin.x, y, z - origin.z, floor, heading, cameraArm);
     }
     dirty = false;
     return changed || animated;
@@ -204,6 +206,28 @@ export function createTownWalk(world: WalkWorld, materials: Materials, origin: T
     position,
     setInput,
     driveInput,
+    get falling() { return !!fall; },
+    throwFromBike(launch: RiderFall) {
+      inputs.clear();
+      jumpQueued = false;
+      yaw = chaseYaw;
+      desiredHeading = heading = Math.atan2(-launch.vx, -launch.vz);
+      character.root.visible = true;
+      fall = trackPedestrian(character);
+      fall.launch(launch, origin.x, origin.z);
+    },
+    updateFall(delta: number, reducedMotion: boolean, space: PedestrianSpace) {
+      if (!fall) return false;
+      const recovering = fall.recover(delta, reducedMotion, space, origin.x, origin.z);
+      x = fall.point.x;
+      z = fall.point.z;
+      y = floor = space.ground(x, z) + .025;
+      grounded = true;
+      verticalSpeed = 0;
+      if (!recovering) fall = undefined;
+      dirty = true;
+      return true;
+    },
     toggleSpeedCamera() {
       speedCamera = !speedCamera;
       dirty = true;
@@ -212,6 +236,7 @@ export function createTownWalk(world: WalkWorld, materials: Materials, origin: T
     clearInput() { inputs.clear(); jumpQueued = false; },
     update,
     leaveVehicle(exit: { x: number; z: number; yaw: number }) {
+      fall = undefined;
       x = exit.x;
       z = exit.z;
       floor = y = world.ground(x, z, townGround);

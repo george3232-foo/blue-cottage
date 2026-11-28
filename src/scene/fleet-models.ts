@@ -417,6 +417,9 @@ function buildMachinery(root: T.Group, style: 'roller' | 'excavator' | 'dozer') 
   box(cab,'Moulded lower operator enclosure',[cabHalf*2+.03,cabLow-deck-.18,cabFront-cabBack-.014],
     [cabX,(cabLow+deck+.18)/2,cabZ],vehiclePaint,0xffffff,.043);
   seat(cab,cabX,deck+.25,cabZ,.43,0x484038);
+  const operator = fixture(body, 'Driver seat mount', [cabX,deck+.32,cabZ]);
+  operator.userData.scale = Math.min(.94, (roof - operator.position.y - .07) / .94);
+  fixture(body, 'Operator grips', [cabX,cabLow+.02,cabFront-.25]).userData.rimRadius = .25;
   for (const side of [-1,1]) {
     const x = cabX + cabHalf*side;
     for (const z of [cabFront,cabBack]) bar(cab,'Wide rollover post',[x,deck+.10,z],[x,roof,z],.038,enamel,plateMetal);
@@ -676,15 +679,22 @@ function buildRoadVehicle(root: T.Group, style: FleetStyle) {
     box(cabin,'Closed dark cockpit tub',[flank*1.97,.104,end*.77],[0,floor+.174,-.10],rubber,0x292624,.046);
     box(cabin,'Upholstered rear cockpit bulkhead',[flank*1.79,.29,.076],[0,nose-.142,-end*.375],fabric,0x32302c,.018);
   }
+  const hip = Math.max(floor + (roadster ? .416 : .385), cabinBase + (roofY - cabinBase)*.46 - .62);
+  const driverZ = (bonnet-.31)*end;
+  const driver = fixture(body, 'Driver seat mount', [-width*.223,hip,driverZ]);
+  const headroom = (roadster ? height + .14 : roofY - .028) - hip;
+  driver.userData.scale = T.MathUtils.clamp(headroom / .94, .5, .96);
   for (const side of [-1,1]) {
-    seat(cabin,side*width*.223,floor+(roadster ? .351 : .32),(bonnet-.31)*end,width*.299,
+    seat(cabin,side*width*.223,hip-.065,driverZ,width*.299,
       roadster ? 0x9d6e50 : executive ? 0x645c51 : interior,roadster || executive);
     if (!performance && shape !== 'truck') seat(cabin, side*width*.222, floor+.32, glassBack*end+.44, width*.29, interior);
     if (shape === 'bus') for (let n = 1; n < bays-1; n++) {
       seat(cabin, side*width*.275,floor+.35,T.MathUtils.lerp(bonnet,glassBack,n/bays)*end,.33,0x4e6261);
     }
   }
-  const steeringWheel = fixture(body, 'Interior steering wheel', [-width*.23,cabinBase+.075,bonnet*end-.43]);
+  const wheelZ = Math.min(bonnet*end-.43, driverZ+.52);
+  const steeringWheel = fixture(body, 'Interior steering wheel', [-width*.23,cabinBase+.075,wheelZ]);
+  steeringWheel.userData.rimRadius = width*.083;
   mesh(steeringWheel, 'Steering wheel rim', new T.TorusGeometry(width*.083,.019,6,16), rubber, [0,0,0], tireBlack);
   box(steeringWheel, 'Steering wheel spoke', [width*.144,.033,.019], [0,0,0], rubber, tireBlack,.012);
   if (roadster || executive) {

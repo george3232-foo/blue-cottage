@@ -100,11 +100,13 @@ export function createTownCharacter(material: Surface, jacket = coat) {
       const lift = Math.sin(Math.PI * swing) * (running ? .235 : .143) * blend;
       const drop = hips.position.y - ankleHeight - lift;
       const reach = Math.min(Math.hypot(drop, z), thigh + shin - .001);
-      upper.rotation.x = -Math.atan2(z, drop) - Math.acos(T.MathUtils.clamp((thigh ** 2 + reach ** 2 - shin ** 2) / (2 * thigh * reach), -1, 1));
+      const hipAngle = -Math.atan2(z, drop) - Math.acos(T.MathUtils.clamp((thigh ** 2 + reach ** 2 - shin ** 2) / (2 * thigh * reach), -1, 1));
+      upper.rotation.set(hipAngle, 0, 0);
       lower.rotation.x = Math.PI - Math.acos(T.MathUtils.clamp((thigh ** 2 + shin ** 2 - reach ** 2) / (2 * thigh * shin), -1, 1));
       foot.rotation.x = -(upper.rotation.x + lower.rotation.x);
       arms[i].rotation.x = z * (running ? 1.65 : 1.25);
       arms[i].rotation.z = i === 0 ? -.125 : .125;
+      arms[i].scale.y = 1;
     }
     return true;
   }
@@ -114,6 +116,7 @@ export function createTownCharacter(material: Surface, jacket = coat) {
     body.position.set(0, y - floor, 0);
     body.rotation.set(0, yaw, 0, 'YXZ');
     body.visible = cameraDistance > .88;
+    shade.visible = true;
   }
 
   function impactPose(yaw: number, tilt: number, lift: number, ragdoll: number, time: number, bank: number) {
@@ -128,32 +131,61 @@ export function createTownCharacter(material: Surface, jacket = coat) {
     head.rotation.y = 0;
     for (const [i, { upper, lower, foot }] of legs.entries()) {
       const lag = i * 1.85;
-      upper.rotation.x = -pivot * (.14 + i * .24) + ragdoll * Math.sin(time * 18 + lag) * 1.45;
+      upper.rotation.set(-pivot * (.14 + i * .24) + ragdoll * Math.sin(time * 18 + lag) * 1.45, 0, 0);
       lower.rotation.x = pivot * (.45 - i * .21) + ragdoll * (.45 + .45 * Math.sin(time * 16 + lag + .45));
       foot.rotation.x = ragdoll * Math.sin(time * 21 + lag) * .55;
       arms[i].rotation.x = -tilt * (.57 + i * .26) - ragdoll * Math.sin(time * 17 + lag) * 1.65;
       arms[i].rotation.z = (i === 0 ? -1 : 1) * (.125 + ragdoll * (.7 + .31 * Math.sin(time * 19 + lag)));
+      arms[i].scale.y = 1;
     }
     blend = 1; // Resume the walking pose even if the character is standing still.
   }
 
-  function sitOnScooter(grips: readonly T.Object3D[], saddle?: T.Vector3) {
-    root.position.set(0, saddle ? saddle.y - .86 : 0, saddle ? saddle.z + .14 : -.24);
+  function seated(hip: number, lean: number, knees: number, splay: number) {
     shade.visible = false;
-    hips.position.y = .9;
-    torso.rotation.set(.46, 0, 0);
+    body.visible = true;
+    body.position.set(0, 0, 0);
+    body.rotation.set(0, 0, 0, 'YXZ');
+    hips.position.y = hip;
+    torso.rotation.set(lean, 0, 0);
+    head.rotation.set(-lean * .61, 0, 0);
     for (const [i, { upper, lower, foot }] of legs.entries()) {
-      upper.rotation.set(-1.35, 0, i === 0 ? -.12 : .12, 'ZXY');
-      lower.rotation.x = 1.34;
+      upper.rotation.set(knees, 0, i === 0 ? -splay : splay, 'ZXY');
+      lower.rotation.x = -knees + .06;
       foot.rotation.x = .01;
-      const arm = arms[i];
-      grips[i].getWorldPosition(gripPosition);
-      torso.worldToLocal(gripPosition).sub(arm.position);
-      arm.scale.y = gripPosition.length() / .375;
-      arm.quaternion.setFromUnitVectors(armDown, gripPosition.normalize());
+    }
+    blend = 1;
+  }
+
+  function reachGrip(i: number) {
+    const arm = arms[i];
+    torso.worldToLocal(gripPosition).sub(arm.position);
+    arm.scale.y = gripPosition.length() / .375;
+    arm.quaternion.setFromUnitVectors(armDown, gripPosition.normalize());
+  }
+
+  function sitOnScooter(grips: readonly T.Object3D[], saddle?: T.Vector3) {
+    root.scale.setScalar(1);
+    root.position.set(0, saddle ? saddle.y - .86 : 0, saddle ? saddle.z + .14 : -.24);
+    seated(.90, .46, -1.35, .12);
+    for (const [i, grip] of grips.entries()) {
+      grip.getWorldPosition(gripPosition);
+      reachGrip(i);
+    }
+  }
+
+  function sitAtControls(seat: T.Object3D, controls: T.Object3D) {
+    root.scale.setScalar(seat.userData.scale as number);
+    root.position.copy(seat.position);
+    root.position.y -= .797 * root.scale.y;
+    seated(.797, .05, -1.46, .05);
+    const radius = controls.userData.rimRadius as number;
+    for (const side of [-1, 1]) {
+      controls.localToWorld(gripPosition.set(side * radius * .97, radius * .24, -.02));
+      reachGrip(side < 0 ? 0 : 1);
     }
   }
 
   pose(0, false, 0, true);
-  return { root, pose, place, impactPose, sitOnScooter };
+  return { root, pose, place, impactPose, sitOnScooter, sitAtControls };
 }

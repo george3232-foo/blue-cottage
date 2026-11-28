@@ -15,6 +15,7 @@ import { createWorldObjects } from './world-objects';
 import type { PedestrianSpace } from './pedestrian-impact';
 import { createImpactEffects } from './impact-effects';
 import { townGround } from './neighbourhood-streets';
+import { bakeProceduralSky, skyHorizon } from './procedural-sky';
 
 function view(target: XYZ, offset: XYZ, span: [number, number]) {
   return { target: point(target), position: point(target).add(point(offset)), span };
@@ -104,7 +105,7 @@ function lightScene(scene: T.Scene, mobile: boolean) {
     sun.position.copy(sun.target.position).addScaledVector(direction, 65);
     return true;
   }
-  return { setup, follow };
+  return { setup, follow, direction };
 }
 
 export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: ViewerCallbacks) {
@@ -159,6 +160,12 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       }
     },
     smoke: (x, y, z) => effects.emit('smoke', x, y, z, .65),
+    throwPlayer(fall) {
+      walker.throwFromBike(fall);
+      canvas.setAttribute('aria-label', walkLabel);
+      explorationNotice = 'Knocked off the bike';
+      noticeUntil = performance.now() + 2100;
+    },
   }, model.materials.plain, mobile);
   const traffic = vehicles.traffic;
   traffic.onBoarding((bay, actor) => {
@@ -169,18 +176,19 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   const walker = createTownWalk(walkWorld, model.materials, openWorld.origin);
   function hazardAhead(x: number, y: number, z: number, radius: number) {
     const p = walker.position;
-    return vehicles.approaching(x, y, z, radius) || props.blocks(x, y - .25, z, radius, .6) ||
-      !vehicles.occupied && y < p.y + 1.55 && y + .35 > p.y && (p.x - x) ** 2 + (p.z - z) ** 2 < (radius + .29) ** 2;
+    return pedestrianSpace.approaching(x, y, z, radius) || !vehicles.occupied && !walker.falling &&
+      y < p.y + 1.55 && y + .35 > p.y && (p.x - x) ** 2 + (p.z - z) ** 2 < (radius + .29) ** 2;
   }
   const pedestrianSpace: PedestrianSpace = {
     ground: (x, z) => terrain(x, z).height,
     blocked: (x, y, z, radius) => openWorld.blocksScenery(x, y, z, radius) ||
       walkWorld.blocksScenery(x, y, z, radius) || crossings.blocksPost(x, y, z, radius) || props.blocks(x, y + .035, z, radius, 1.5),
-    approaching: hazardAhead,
+    vehicleAt: (x, y, z, radius) => vehicles.hitsVehicle(x, y, z, radius, true),
+    approaching: (x, y, z, radius) => vehicles.approaching(x, y, z, radius) || props.blocks(x, y - .25, z, radius, .6),
   };
   walkWorld.setExtraCollision({
     body: (x, y, z, radius) => openWorld.blocksBody(x, y, z, radius) || props.blocks(x, y + .035, z, radius, 1.56) ||
-      crossings.blocks(x, y, z, radius) || vehicles.hitsVehicle(x, y + .41, z, radius),
+      crossings.blocks(x, y, z, radius) || vehicles.blocksRider(x, y, z, radius) || vehicles.hitsVehicle(x, y + .41, z, radius),
     camera: (x, y, z) => openWorld.blocksCamera(x, y, z) || props.blocks(x, y - .18, z, .18, .36) || vehicles.hitsVehicle(x, y, z, .18),
     support(x, z, ceiling, landing) {
       const surface = openWorld.terrain(x, z)?.height ?? townGround;
@@ -195,7 +203,9 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   props.setScenery((x, z, reach) => [...openWorld.obstaclesNear(x, z, reach), ...walkWorld.obstaclesNear(x, z, reach)],
     (x, z) => terrain(x, z).height);
   openWorld.root.add(crossings.root);
-  const fog = new T.Fog(0x86bbcf, 133, 234);
+  const townFog = new T.Color(0x86bbcf);
+  const fog = new T.Fog(townFog, 133, 234);
+  let sky: T.WebGLCubeRenderTarget | undefined;
   let town = true;
   model.backdrop.visible = false;
   lighting.setup(town);
@@ -315,12 +325,16 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   camera.updateProjectionMatrix();
 
   function paint() {
-    if (mode === 'walk') {
+    const walking = mode === 'walk';
+    scene.background = walking ? (sky ??= bakeProceduralSky(renderer, lighting.direction, mobile)).texture : null;
+    if (walking) {
+      fog.color.copy(skyHorizon);
       fog.near = 45;
       fog.far = 122;
     } else if (town) {
       // Orthographic views use different orbit radii; offset the fog so district views keep the same color.
       const radius = camera.position.distanceTo(controls.target);
+      fog.color.copy(townFog);
       fog.near = radius + 22;
       fog.far = radius + 119;
     } else {
@@ -563,8 +577,8 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   function showExplorationStatus(now: number) {
     const { x, y, z } = walker.position;
     const occupied = vehicles.occupied;
-    const nearby = occupied ? undefined : vehicles.nearest(x, z, 3.65, y);
-    const place = occupied || nearby ? undefined : openWorld.closestPlace(x, z);
+    const nearby = occupied || walker.falling ? undefined : vehicles.nearest(x, z, 3.65, y);
+    const place = occupied || nearby || walker.falling ? undefined : openWorld.closestPlace(x, z);
     const action = occupied ? (occupied.rideable ? (occupied.spec.style === 'scooter' ? 'Get off scooter' : 'Dismount') : 'Exit vehicle')
       : nearby ? `${nearby.rideable ? 'Ride' : 'Enter'} ${nearby.part.label}`
       : place?.door ? `${place.open ? 'Close' : 'Open'} ${place.label}`
@@ -588,7 +602,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   }
 
   function interact() {
-    if (mode !== 'walk') return;
+    if (mode !== 'walk' || walker.falling) return;
     explorationNotice = '';
     const { x, y, z } = walker.position;
     const occupied = vehicles.occupied;
@@ -652,6 +666,11 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   });
 
   canvas.addEventListener('blur', clearWalkInput);
+  canvas.addEventListener('webglcontextrestored', () => {
+    sky?.dispose();
+    sky = undefined;
+    renderer.shadowMap.needsUpdate = needsRender = true;
+  });
   window.addEventListener('blur', clearWalkInput);
   window.addEventListener('blur', clearFocus);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearWalkInput(); });
@@ -704,7 +723,10 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       averageFrame = T.MathUtils.damp(averageFrame, Math.min(elapsed,.12), .56, delta);
       trafficQuality = T.MathUtils.damp(trafficQuality, T.MathUtils.clamp(.032/averageFrame,.63,1), .65, delta);
       walker.camera.getWorldDirection(travelDirection);
-      if (vehicles.update(delta, x, z, walker.driveInput(), reducedMotion.matches, travelDirection, trafficQuality, walker.position.y)) needsRender = true;
+      if (vehicles.update(delta, x, z, walker.driveInput(), reducedMotion.matches, travelDirection, trafficQuality,
+        walker.position.y, !walker.falling)) needsRender = true;
+      if (vehicles.updateEjected(delta, x, z, reducedMotion.matches, pedestrianSpace)) needsRender = true;
+      if (walker.updateFall(delta, reducedMotion.matches, pedestrianSpace)) needsRender = true;
       const occupied = vehicles.occupied;
       if (walker.update(delta, reducedMotion.matches, occupied?.state, occupied?.model.length)) needsRender = true;
       if (crossings.update(traffic.nodes, x, z, traffic.time, delta, reducedMotion.matches, traffic.junctionFree, hazardAhead, pedestrianSpace)) needsRender = true;

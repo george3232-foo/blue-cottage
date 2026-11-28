@@ -141,6 +141,7 @@ export function scooter(root: T.Group, plate: string) {
 
   ellipsoid(parent, 'Saddle base lip', [.216, .052, .363], [0, .779, -.428], rubber, tireBlack);
   ellipsoid(parent, 'Contoured black scooter saddle', [.214, .070, .357], [0, .817, -.432], rubber, 0x28272a);
+  fixture(parent, 'Rider saddle', [0,.86,-.38]);
   box(parent,'Luggage box support',[.37,.071,.27],[0,.786,-.74],rubber,tireBlack,.027);
   box(parent,'Rounded rear luggage box',[.349,.182,.288],[0,.900,-.75],rubber,0x343435,.063);
   ellipsoid(parent, 'Rear lamp casting', [.088, .068, .048], [0, .625, -.855], brightMetal, chrome);

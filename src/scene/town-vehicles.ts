@@ -7,7 +7,7 @@ import { contactShadow } from './geometry';
 import { car, carDimensions, type CarStyle } from './neighbourhood-cars';
 import { scooter, scooterDimensions } from './neighbourhood-cycles';
 import { townBack, townFront, townGround, townMax, townMin } from './neighbourhood-streets';
-import type { PedestrianContact } from './pedestrian-impact';
+import { trackPedestrian, type Pedestrian, type PedestrianContact, type PedestrianSpace, type RiderFall } from './pedestrian-impact';
 import { createTownCharacter } from './town-character';
 import type { Point, RoadPose } from './traffic-roads';
 import { createVehicleAudio } from './vehicle-audio';
@@ -28,6 +28,8 @@ export type VehicleSpec = CarSpec | (Placement & { style: 'scooter' });
 type SavedVehicle = { spec: FleetSpec; pose: RoadPose; damage: VehicleDamage };
 type Lamp = { mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>; unlit: T.MeshBasicMaterial; lit: T.MeshBasicMaterial };
 type WheelMount = { hub: T.Object3D; x: number; z: number; y: number; sprung: boolean; trailer: boolean; lift: number };
+type Driver = ReturnType<typeof createTownCharacter>;
+type Pane = { mesh: T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>; tint: T.MeshPhysicalMaterial; clear: T.MeshPhysicalMaterial };
 type Rig = {
   group: T.Group; body: T.Group; wheels: T.Object3D[]; steering: T.Object3D[];
   mounts: WheelMount[];
@@ -37,12 +39,13 @@ type Rig = {
   door: T.Object3D | undefined;
   detail?: T.Group; distant?: T.Group;
   saddle: T.Vector3 | undefined; grips: T.Object3D[];
+  seat: T.Object3D | undefined; controls: T.Object3D | undefined; panes: Pane[]; clearCabin: boolean;
   stand?: T.Object3D;
   damageView: ReturnType<typeof inspectDamage>;
 };
 type Vehicle = TrafficActor & {
   spec: VehicleSpec | FleetSpec; part: ScenePart; rig: Rig; model: FleetModel;
-  wheels: T.Object3D[]; scooter?: { rider: ReturnType<typeof createTownCharacter> };
+  wheels: T.Object3D[]; driver?: Driver; driverSteer?: number; hadDriver?: boolean; riderLost?: boolean;
   rideable: boolean; original: boolean; kept: boolean; damage: VehicleDamage; flash: number; cell: string;
   lastHorn: number; lastSiren: number;
   inertia: number; displaced: boolean; grip: number;
@@ -58,6 +61,7 @@ type CityPhysics = {
   stepProps?(dt: number, x: number, z: number): boolean;
   effect?(hit: Contact, strength: number, x: number, y: number, z: number): void;
   smoke?(x: number, y: number, z: number): void;
+  throwPlayer?(fall: RiderFall): void;
 };
 
 const cellSize = 12;
@@ -68,6 +72,7 @@ const neutral: DriveInput = { throttle: 0, steering: 0, brake: false };
 const stopped = (state: VehicleState) => Math.hypot(state.speed, state.slip) <= .8 && Math.abs(state.spin) < .4;
 const severity = (damage: VehicleDamage) => Math.max(damage.front, damage.rear, damage.left, damage.right);
 const lampMaterials = new Map<string, T.MeshBasicMaterial>();
+const clearGlass = new WeakMap<T.MeshPhysicalMaterial, T.MeshPhysicalMaterial>();
 const activeLampColors: Record<string, number> = {
   Headlamp: 0xfff0c8, 'Tail lamp': 0xfa3925, 'Brake lamp': 0xff301a,
   'Reverse lamp': 0xfff9e7, 'Left indicator': 0xffab16, 'Right indicator': 0xffab16,
@@ -90,6 +95,8 @@ function inspectRig(group: T.Group, generated: boolean): Rig {
   const rig: Rig = { group, body, paint, plates: [], lamps: [], wheels: [], mounts: [], steering: [], bumpers: [],
     interior: group.getObjectByName('Upholstered cabin'), trailer: group.getObjectByName('Trailer articulation'),
     door: group.getObjectByName('Passenger door'),
+    seat: group.getObjectByName('Driver seat mount'), panes: [], clearCabin: false,
+    controls: group.getObjectByName('Interior steering wheel') ?? group.getObjectByName('Operator grips'),
     saddle: group.getObjectByName('Rider saddle')?.position, grips: [], damageView: inspectDamage(body) };
   group.updateMatrixWorld(true);
   const inverse = group.matrixWorld.clone().invert();
@@ -110,6 +117,19 @@ function inspectRig(group: T.Group, generated: boolean): Rig {
       rig.bumpers.push({ part: node, z: node.position.z, front: node.position.z > 0 });
     if (!(node instanceof T.Mesh)) return;
     if (paint && node.material === vehiclePaint) node.material = paint;
+    const tint = node.material;
+    if (rig.seat && tint instanceof T.MeshPhysicalMaterial && /glass/i.test(tint.name) && tint.opacity > .48 &&
+      /windshield|window|glazing|hatch glass/i.test(node.name)) {
+      let clear = clearGlass.get(tint);
+      if (!clear) {
+        clear = tint.clone();
+        clear.transparent = true;
+        clear.opacity = .43;
+        clear.depthWrite = false;
+        clearGlass.set(tint, clear);
+      }
+      rig.panes.push({ mesh: node, tint, clear });
+    }
     const registration = node.parent?.name;
     if (registration === 'Front registration' || registration === 'Rear registration') {
       const material = node.material.clone() as T.MeshStandardMaterial;
@@ -144,10 +164,9 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
   const spatial = new Map<string, Set<Vehicle>>();
   const drifting = new Set<Vehicle>();
   const audio = createVehicleAudio();
-  const rider = createTownCharacter(material, 0x648882);
-  rider.root.name = 'Seated rider';
-  const npcRiders = new Map<Vehicle, ReturnType<typeof createTownCharacter>>();
-  const riderPool: ReturnType<typeof createTownCharacter>[] = [];
+  const playerDriver = createTownCharacter(material);
+  const driverPool: Driver[] = [];
+  const ejectedRiders = new Set<Pedestrian>();
   let occupied: Vehicle | undefined;
   let walking = false;
   let plans: ReadonlyMap<string, ChunkPlan> = new Map();
@@ -242,6 +261,11 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
         if (hit && (!best || hit.depth > best.depth)) best = hit;
       }
       if (firstHit && best) return best;
+      for (const rider of ejectedRiders) {
+        const hit = rider.contact(body);
+        if (hit && (firstHit || !best || hit.depth > best.depth)) best = hit;
+        if (firstHit && hit) return best;
+      }
     }
     return best;
   }
@@ -303,19 +327,29 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
     return actor;
   }
 
-  function releaseRider(actor: Vehicle) {
-    const commuter = npcRiders.get(actor);
-    if (!commuter) return;
-    commuter.root.removeFromParent();
-    npcRiders.delete(actor);
-    riderPool.push(commuter);
+  function hireDriver() {
+    return driverPool.pop() ?? createTownCharacter(material, 0x956956);
+  }
+
+  function mountDriver(actor: Vehicle, driver: Driver) {
+    actor.driver = driver;
+    actor.driverSteer = undefined;
+    driver.root.name = actor.rideable ? 'Seated rider' : 'Seated driver';
+    actor.rig.body.add(driver.root);
+  }
+
+  function releaseDriver(actor: Vehicle) {
+    if (!actor.driver) return;
+    actor.driver.root.removeFromParent();
+    if (actor.driver !== playerDriver) driverPool.push(actor.driver);
+    actor.driver = undefined;
   }
 
   function retire(actor: Vehicle) {
     if (actor.original || occupied === actor) return;
     drifting.delete(actor);
     actor.resumeLane = undefined;
-    releaseRider(actor);
+    releaseDriver(actor);
     unindex(actor);
     active.delete(actor.spec.id);
     actor.rig.group.removeFromParent();
@@ -360,6 +394,13 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       rig.paint.color.setHex(actor.spec.color).multiplyScalar(1 - wear - damageLevel * .29);
       rig.paint.roughness = vehiclePaint.roughness + wear + damageLevel * .26;
     }
+    const driver = walking ? actor.driver : undefined;
+    if (actor.driver) actor.driver.root.visible = Boolean(driver);
+    const clear = !!(rig.seat && driver);
+    if (rig.clearCabin !== clear) {
+      rig.clearCabin = clear;
+      for (const pane of rig.panes) pane.mesh.material = clear ? pane.clear : pane.tint;
+    }
     if (rig.distant?.visible) return;
     const speed = isOriginalView ? 0 : Math.abs(state.speed);
     const steering = isOriginalView ? 0 : state.steer;
@@ -378,10 +419,11 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
     actor.flash = Math.max(0, actor.flash - dt * 3);
     body.rotation.x = isOriginalView ? 0 : actor.pitch + (!reduced ? actor.flash * (damage.front >= damage.rear ? .095 : -.095) : 0);
     rig.damageView.draw(damage, model, walking);
-    if (rig.stand) rig.stand.visible = !riding;
-    if (actor.scooter) {
-      actor.scooter.rider.root.visible = riding;
-      if (riding) actor.scooter.rider.sitOnScooter(rig.grips, rig.saddle);
+    if (rig.stand) rig.stand.visible = !driver;
+    if (driver && actor.driverSteer !== steering) {
+      actor.driverSteer = steering;
+      if (actor.rideable) driver.sitOnScooter(rig.grips, rig.saddle);
+      else if (rig.seat && rig.controls) driver.sitAtControls(rig.seat, rig.controls);
     }
     if (rig.door) {
       const target = actor.signals.boarding ? .84 : 0;
@@ -468,7 +510,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
   function enter(actor: Vehicle) {
     if (occupied || !stopped(actor.state)) return;
     traffic.forget(actor);
-    releaseRider(actor);
+    releaseDriver(actor);
     occupied = actor;
     actor.kept = true;
     drifting.delete(actor);
@@ -478,10 +520,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
     if (actor.rig.detail) actor.rig.detail.visible = true;
     if (actor.rig.distant) actor.rig.distant.visible = false;
     headlamps = undefined;
-    if (actor.rideable) {
-      actor.rig.body.add(rider.root);
-      actor.scooter = { rider };
-    }
+    mountDriver(actor, playerDriver);
     audio.unlock();
     draw(actor, false);
   }
@@ -502,8 +541,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       occupied = undefined;
       actor.state.speed = actor.state.steer = actor.state.slip = actor.state.spin = 0;
       actor.signals.brake = actor.signals.priority = false;
-      actor.scooter?.rider.root.removeFromParent();
-      actor.scooter = undefined;
+      releaseDriver(actor);
       if (!actor.original) saved.set(actor.spec.id, { spec: actor.spec as FleetSpec,
         pose: { x: state.x, z: state.z, yaw: state.yaw }, damage: actor.damage });
       audio.engine();
@@ -519,12 +557,53 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
 
   function letCoast(actor: Vehicle) {
     if (actor === occupied) return;
+    actor.hadDriver ||= traffic.isDriving(actor) || actor.signals.boarding;
     actor.resumeLane ??= traffic.laneOf(actor);
     actor.recoverAt = clock + 1.3;
     traffic.forget(actor);
-    releaseRider(actor);
     actor.displaced = true;
     drifting.add(actor);
+  }
+
+  function throwRider(actor: Vehicle, before: Pick<VehicleState, 'speed' | 'slip' | 'spin'>, nx: number, nz: number) {
+    if (!actor.rideable) return;
+    const { state, rig } = actor;
+    const change = Math.hypot(state.speed - before.speed, state.slip - before.slip);
+    if (change < 3.0 && (change < 1.35 || Math.abs(state.spin - before.spin) < 1.3)) return;
+    const isPlayer = actor === occupied;
+    if (isPlayer ? !city.throwPlayer : actor.riderLost || !(actor.hadDriver || traffic.isDriving(actor))) return;
+    const rightX = Math.cos(state.yaw), rightZ = -Math.sin(state.yaw);
+    const z = (rig.saddle?.z ?? -.38) + .14;
+    const x = state.x - rightZ * z, atZ = state.z + rightX * z;
+    const floor = groundAt(x, atZ).height + .025;
+    const seatHeight = vehicleY + actor.rideHeight + rig.body.position.y + (rig.saddle?.y ?? .86) + .04 - floor;
+    const forward = before.speed * .42 + state.speed * .60;
+    const side = before.slip * .10 + state.slip * .60 + (nx * rightX + nz * rightZ) * 1.25;
+    const kick = Math.sign(side || 1) * Math.max(Math.abs(side), 3.7);
+    const fall: RiderFall = {
+      x, z: atZ, floor, seatHeight, yaw: state.yaw,
+      vx: -rightZ * forward + rightX * kick, vz: rightX * forward + rightZ * kick,
+    };
+    if (isPlayer) {
+      occupied = undefined;
+      releaseDriver(actor);
+      audio.engine();
+      letCoast(actor);
+      city.throwPlayer!(fall);
+    } else {
+      const driver = actor.driver ?? hireDriver();
+      actor.driver = undefined;
+      actor.riderLost = true;
+      driver.root.name = 'Ejected rider';
+      driver.root.visible = true;
+      driver.root.scale.setScalar(1);
+      root.add(driver.root);
+      const rider = trackPedestrian(driver);
+      rider.launch(fall);
+      ejectedRiders.add(rider);
+    }
+    // A riderless bike should stay where it comes to rest.
+    actor.resumeLane = undefined;
   }
 
   function damageAt(actor: Vehicle, hit: Contact, strength: number) {
@@ -547,10 +626,10 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
     const { state, model, inertia } = actor;
     const other = hit.vehicle;
     const mass = model.handling.mass;
-    const before = { speed: state.speed, slip: state.slip };
+    const before = { speed: state.speed, slip: state.slip, spin: state.spin };
     const chassis = { state, mass, inertia };
     const prop = hit.prop && city.strikeProp?.(hit, chassis, vehicleY + actor.rideHeight + Math.min(model.height * .48, .75));
-    const otherSpeed = other && { speed: other.state.speed, slip: other.state.slip };
+    const otherSpeed = other && { speed: other.state.speed, slip: other.state.slip, spin: other.state.spin };
     const target = other ? { state: other.state, mass: other.model.handling.mass, inertia: other.inertia } :
       prop ?? hit.pedestrian?.();
     const closing = collisionImpulse(chassis, hit, target);
@@ -560,8 +639,10 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
     if (other && otherSpeed) {
       const change = Math.hypot(other.state.speed - otherSpeed.speed, other.state.slip - otherSpeed.slip);
       if (change > .23 || Math.abs(other.state.spin) > .18) letCoast(other);
+      throwRider(other, otherSpeed, -hit.nx, -hit.nz);
       if (change > 1.3) damageAt(other, { ...hit, nx: -hit.nx, nz: -hit.nz }, Math.min(1, change / 10));
     }
+    throwRider(actor, before, hit.nx, hit.nz);
     const change = Math.hypot(state.speed - before.speed, state.slip - before.slip);
     const strength = Math.min(1, Math.max(change / 12, closing / (prop ? 42 : 25)));
     if (closing > 1.45 && (!prop || change > 1.45) && hit.material !== 'person' && hit.material !== 'water') damageAt(actor, hit, strength);
@@ -671,15 +752,31 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
     return false;
   }
 
-  function update(dt: number, x: number, z: number, input: DriveInput, reduced: boolean, forward = { x: 0, z: -1 }, quality = 1, floor = townGround) {
+  function updateEjected(dt: number, x: number, z: number, reduced: boolean, space: PedestrianSpace) {
+    let changed = false;
+    for (const rider of ejectedRiders) {
+      if (Math.hypot(rider.point.x - x, rider.point.z - z) > 60) {
+        rider.walker.root.removeFromParent();
+        driverPool.push(rider.walker);
+        ejectedRiders.delete(rider);
+        changed = true;
+      } else if (rider.recover(dt, reduced, space)) changed = true;
+    }
+    return changed;
+  }
+
+  function update(dt: number, x: number, z: number, input: DriveInput, reduced: boolean, forward = { x: 0, z: -1 },
+    quality = 1, floor = townGround, playerOnFoot = true) {
     clock += dt;
-    player = occupied ? undefined : { x, z, floor };
+    player = !occupied && playerOnFoot ? { x, z, floor } : undefined;
     physicsTime = Math.min(.075, physicsTime + dt);
     let propsMoved = false;
     while (physicsTime + 1e-9 >= physicsStep) {
       physicsTime -= physicsStep;
-      if (occupied) simulate(occupied, input);
+      const driven = occupied;
+      if (driven) simulate(driven, input);
       for (const actor of drifting) {
+        if (actor === driven) continue;
         simulate(actor, neutral);
         if (!actor.state.speed && !actor.state.slip && !actor.state.spin) {
           drifting.delete(actor);
@@ -728,7 +825,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       const { rig, signals } = actor;
       rig.group.visible = actor === occupied || distance < (mobile ? 100 : 128);
       if (!rig.group.visible) {
-        releaseRider(actor);
+        releaseDriver(actor);
         continue;
       }
       if (actor === occupied || drifting.has(actor) || (distance < 22 && (actor.displaced || Math.abs(actor.state.speed) > 1))) suspension(actor, dt);
@@ -736,7 +833,14 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       const detail = actor === occupied || distance < (mobile ? 26 : 43);
       if (rig.detail) rig.detail.visible = detail;
       if (rig.distant) rig.distant.visible = !detail;
-      if (rig.interior) rig.interior.visible = distance < (mobile ? 19 : 29);
+      if (actor !== occupied) {
+        actor.hadDriver ||= traffic.isDriving(actor) || signals.boarding;
+        const hasDriver = !actor.kept && !actor.riderLost && actor.hadDriver;
+        if (detail && hasDriver) {
+          if (!actor.driver) mountDriver(actor, hireDriver());
+        } else releaseDriver(actor);
+      }
+      if (rig.interior) rig.interior.visible = distance < (mobile ? 19 : 29) || !!actor.driver;
       draw(actor, reduced, dt);
       if (!reduced && distance < 45 && actor.damage.front > .76 && clock >= actor.smokeAt && !actor.rideable) {
         const end = actor.halfLength * .64;
@@ -744,15 +848,6 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
           actor.state.z + Math.cos(actor.state.yaw) * end);
         actor.smokeAt = clock + (actor.damage.front > .97 ? .13 : .24);
       }
-      if (actor !== occupied && actor.rideable && rig.grips.length && !actor.kept && detail && traffic.isDriving(actor)) {
-        let commuter = npcRiders.get(actor);
-        if (!commuter) {
-          commuter = riderPool.pop() ?? createTownCharacter(material, 0x956956);
-          rig.body.add(commuter.root);
-          npcRiders.set(actor, commuter);
-        }
-        commuter.sitOnScooter(rig.grips, rig.saddle);
-      } else releaseRider(actor);
       if (actor !== occupied && distance < 32) {
         const pan = ((actor.state.x - x) * -forward.z + (actor.state.z - z) * forward.x) / 22;
         if (distance < close && Math.abs(actor.state.speed) > .65) { audible = actor; close = distance; }
@@ -772,7 +867,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
   }
 
   return {
-    root, traffic, update, updateVisibility, nearest, enter, exit,
+    root, traffic, update, updateVisibility, updateEjected, nearest, enter, exit,
     get occupied() { return occupied; },
     get groups() { return originals.map(actor => actor.part.group); },
     syncChunks(activePlans: ReadonlyMap<string, ChunkPlan>) {
@@ -780,6 +875,10 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       traffic.setPlans(plans);
     },
     hitsVehicle, approaching,
+    blocksRider(x: number, y: number, z: number, radius: number) {
+      for (const rider of ejectedRiders) if (rider.blocks(x, y, z, radius)) return true;
+      return false;
+    },
     support(x: number, z: number, ceiling: number) {
       let y = townGround;
       for (const actor of nearby(x, z, 5)) for (const body of footprint(actor)) {
