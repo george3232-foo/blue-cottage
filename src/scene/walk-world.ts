@@ -243,8 +243,7 @@ export function createWalkWorld() {
     return result;
   }
 
-  function blocksBody(x: number, floor: number, z: number, radius: number) {
-    if (extra?.body(x, floor, z, radius)) return true;
+  function blocksScenery(x: number, floor: number, z: number, radius: number) {
     const top = floor + 1.62;
     function blocks(surface: Surface) {
       // Reachable steps may overlap the player's feet as they approach the riser.
@@ -352,7 +351,10 @@ export function createWalkWorld() {
   }
 
   return {
-    add, trackDoor, ground, terrain, obstaclesNear, blocksBody, blocksCamera, vehicleContact,
+    add, trackDoor, ground, terrain, obstaclesNear, blocksScenery, blocksCamera, vehicleContact,
+    blocksBody(x: number, floor: number, z: number, radius: number) {
+      return !!extra?.body(x, floor, z, radius) || blocksScenery(x, floor, z, radius);
+    },
     push(x: number, y: number, z: number, radius: number, dx: number, dz: number) { extra?.push?.(x, y, z, radius, dx, dz); },
     blocksVehicle(body: VehicleFootprint) { return !!vehicleContact(body, true); },
     setExtraCollision(collision: typeof extra) { extra = collision; },

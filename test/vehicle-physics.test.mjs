@@ -5,6 +5,7 @@ import { createServer } from 'vite';
 const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null } });
 const { advanceVehicle, circleContact, closingSpeed, collisionImpulse, footprintContact, stepVehicle, sweptFootprintNear } =
   await vite.ssrLoadModule('/src/scene/vehicle-physics.ts');
+const { trackPedestrian } = await vite.ssrLoadModule('/src/scene/pedestrian-impact.ts');
 await vite.close();
 
 function car(options = {}) {
@@ -74,6 +75,42 @@ test('pedestrian prediction covers the whole approach without flagging parallel 
   assert.ok(sweptFootprintNear(vehicle, 9, 1, .3, 18, 0));
   assert.equal(sweptFootprintNear(vehicle, 9, 1.3, .3, 18, 0), false);
   assert.equal(sweptFootprintNear(vehicle, -9, 0, .3, 18, 0), false);
+});
+
+test('pedestrian impacts let the vehicle continue and scale from a stumble to a recoverable ragdoll', () => {
+  const obstacle = { ground: () => 0, blocked: (_x, _y, z) => z > 900.9, approaching: () => false };
+  function strike(speed, reduced = false) {
+    const poses = [];
+    const walker = { place() {}, pose() {}, impactPose: (...pose) => poses.push(pose) };
+    const person = trackPedestrian(walker);
+    person.place(0, 0, 900, Math.PI / 2, 0, 900);
+    const vehicle = body(car({ z: 896, speed }));
+    const shape = pose => ({ ...box(pose), top: 1.4, bottom: .14 });
+    let hit = false;
+    for (let i = 0; i < 250 && !hit; i++) {
+      stepVehicle(vehicle.state, { throttle: 1, steering: 0, brake: false }, 1 / 120, 2.4, speed, pose => {
+        const contact = advanceVehicle(vehicle.state, pose, next => person.contact(shape(next)));
+        if (contact) hit = collisionImpulse(vehicle, contact, contact.pedestrian()) > 0;
+      });
+    }
+    assert.ok(hit);
+    assert.ok(vehicle.state.speed > speed * .85);
+    assert.equal(person.contact(shape(car({ z: 900 }))), undefined);
+    for (let i = 0; i < 48; i++) person.recover(1 / 120, reduced, obstacle, 0, 900);
+    const displacement = person.point.z - 900;
+    assert.ok(displacement > 0 && displacement <= .9);
+    const leaning = Math.max(...poses.map(pose => pose[1]));
+    const flail = Math.max(...poses.map(pose => pose[3]));
+    for (let i = 0; i < 400; i++) person.recover(1 / 120, reduced, obstacle, 0, 900);
+    assert.ok(Math.abs(person.point.z - 900) < .001);
+    assert.ok(person.contact(shape(car({ z: 900 }))));
+    return { displacement, leaning, flail };
+  }
+  const slow = strike(1.5);
+  const fast = strike(12);
+  assert.ok(slow.leaning < .5 && fast.leaning > 1.4);
+  assert.ok(fast.displacement > slow.displacement * 2 && fast.flail > .25);
+  assert.equal(strike(12, true).flail, 0);
 });
 
 test('a fast car remains on the near side of a narrow blocker under sustained throttle', () => {

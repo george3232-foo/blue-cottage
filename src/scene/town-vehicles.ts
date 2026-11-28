@@ -7,6 +7,7 @@ import { contactShadow } from './geometry';
 import { car, carDimensions, type CarStyle } from './neighbourhood-cars';
 import { scooter, scooterDimensions } from './neighbourhood-cycles';
 import { townBack, townFront, townGround, townMax, townMin } from './neighbourhood-streets';
+import type { PedestrianContact } from './pedestrian-impact';
 import { createTownCharacter } from './town-character';
 import type { Point, RoadPose } from './traffic-roads';
 import { createVehicleAudio } from './vehicle-audio';
@@ -48,9 +49,10 @@ type Vehicle = TrafficActor & {
   rideHeight: number; pitch: number; roll: number; compression: number; springSpeed: number; impactAt: number; smokeAt: number;
   resumeLane?: string; recoverAt?: number;
 };
-type VehicleContact = PropContact & { vehicle?: Vehicle };
+export type CityContact = PropContact & PedestrianContact;
+type VehicleContact = CityContact & { vehicle?: Vehicle };
 type CityPhysics = {
-  contact(body: VehicleFootprint, firstHit?: boolean): PropContact | undefined;
+  contact(body: VehicleFootprint, firstHit?: boolean): CityContact | undefined;
   terrain?(x: number, z: number): GroundSample;
   strikeProp?(hit: PropContact, car: ImpactBody, height: number): ImpactBody | undefined;
   stepProps?(dt: number, x: number, z: number): boolean;
@@ -549,11 +551,12 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
     const chassis = { state, mass, inertia };
     const prop = hit.prop && city.strikeProp?.(hit, chassis, vehicleY + actor.rideHeight + Math.min(model.height * .48, .75));
     const otherSpeed = other && { speed: other.state.speed, slip: other.state.slip };
-    const target = other ? { state: other.state, mass: other.model.handling.mass, inertia: other.inertia } : prop;
+    const target = other ? { state: other.state, mass: other.model.handling.mass, inertia: other.inertia } :
+      prop ?? hit.pedestrian?.();
     const closing = collisionImpulse(chassis, hit, target);
     state.impact = Math.max(state.impact, closing);
     if (closing < .14) return;
-    if (actor !== occupied && closing > 1.0) letCoast(actor);
+    if (actor !== occupied && closing > 1.0 && !hit.pedestrian) letCoast(actor);
     if (other && otherSpeed) {
       const change = Math.hypot(other.state.speed - otherSpeed.speed, other.state.slip - otherSpeed.slip);
       if (change > .23 || Math.abs(other.state.spin) > .18) letCoast(other);
@@ -567,7 +570,8 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       city.effect?.(hit, strength, point.x, vehicleY + actor.rideHeight + .33, point.z);
       const focus = occupied?.state ?? player;
       const distance = focus ? Math.hypot(point.x - focus.x, point.z - focus.z) : 0;
-      if (distance < 35) audio.contact(hit.material ?? 'stone', Math.max(prop ? .20 : 0, strength) * (1 - distance / 38));
+      if (distance < 35 && (hit.material !== 'person' || hit.pedestrian))
+        audio.contact(hit.material ?? 'stone', Math.max(prop ? .20 : 0, strength) * (1 - distance / 38));
       lastImpactEffect = clock;
     }
   }

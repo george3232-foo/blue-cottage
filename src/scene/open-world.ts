@@ -6,8 +6,9 @@ import type { Materials } from './materials';
 import { dog } from './neighbourhood-animals';
 import type { Motion } from './neighbourhood-park';
 import { townBack, townFront, townGround, townMax, townMin } from './neighbourhood-streets';
+import { trackPedestrian, type Pedestrian, type PedestrianContact, type PedestrianSpace } from './pedestrian-impact';
 import { createTownCharacter } from './town-character';
-import { circleContact, footprintContact, footprintHitsCircle, type Contact, type VehicleFootprint } from './vehicle-physics';
+import { circleContact, footprintContact, footprintHitsCircle, type VehicleFootprint } from './vehicle-physics';
 import type { WorldObjects } from './world-objects';
 
 type BlockBuild = ReturnType<ReturnType<typeof createCityBlocks>['build']>;
@@ -16,7 +17,7 @@ type Obstacle = CityGeometry['obstacles'][number];
 type Chunk = { plan: ChunkPlan; geometry?: CityGeometry; collision?: Map<string, Obstacle[]>; releaseProps?: (() => void)[] };
 type Resident = {
   path: CityPath; progress: number; direction: number; speed: number; alarm: number;
-  walker?: ReturnType<typeof createTownCharacter>; pet?: T.Group;
+  pedestrian?: Pedestrian; pet?: T.Group;
 };
 
 const residentColors = [0x57847c, 0x657f99, 0xb26455, 0x8c7796, 0xc59b5b, 0x7e8c52];
@@ -32,7 +33,7 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
   const vehicleChunks = new Map<string, ChunkPlan>();
   const changedPlaces = new Set<string>();
   const residents = new Map<string, Resident[]>();
-  const pedestrianPool: NonNullable<Resident['walker']>[] = [];
+  const pedestrianPool: ReturnType<typeof createTownCharacter>[] = [];
   let pedestrianCount = 0;
   const petTemplate = new T.Group();
   let petReady = false;
@@ -120,9 +121,10 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
 
   function retireResidents(key: string) {
     for (const actor of residents.get(key) ?? []) {
-      if (actor.walker) {
-        actor.walker.root.removeFromParent();
-        pedestrianPool.push(actor.walker);
+      if (actor.pedestrian) {
+        const { walker } = actor.pedestrian;
+        walker.root.removeFromParent();
+        pedestrianPool.push(walker);
       }
       actor.pet?.removeFromParent();
     }
@@ -260,7 +262,7 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
       walker.root.scale.setScalar(.89 + ((plan.seed + index) % 24) / 100);
       chunk.geometry!.root.add(walker.root);
       const phase = ((plan.seed + index * 33) % 100) / 100;
-      cast.push({ path, walker, progress: (phase - .5) * path.length, direction: phase < .5 ? 1 : -1,
+      cast.push({ path, pedestrian: trackPedestrian(walker), progress: (phase - .5) * path.length, direction: phase < .5 ? 1 : -1,
         speed: 1.00 + (plan.seed % 7) * .074, alarm: 0 });
     }
     const garden = paths.find(path => path.animal);
@@ -282,7 +284,7 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
   }
 
   function updateActivities(x: number, z: number, time: number, delta: number, reducedMotion: boolean,
-    occupiedAt?: (x: number, y: number, z: number, radius: number) => boolean) {
+    occupiedAt: (x: number, y: number, z: number, radius: number) => boolean, pedestrianSpace: PedestrianSpace) {
     let changed = false;
     for (const chunk of chunks.values()) {
       const { geometry, plan } = chunk;
@@ -291,15 +293,19 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
       if (distance <= 84 && geometry.paths.length) {
         const cast = residents.get(plan.key) ?? activateResidents(chunk, geometry.paths);
         for (const actor of cast) {
-          const { path, speed, walker, pet } = actor;
+          const { path, speed, pedestrian, pet } = actor;
+          actor.alarm = Math.max(0, actor.alarm - delta);
+          if (pedestrian?.recover(delta, reducedMotion, pedestrianSpace, plan.x, plan.z)) {
+            changed = true;
+            continue;
+          }
           const half = path.length / 2, dx = Math.sin(path.yaw), dz = Math.cos(path.yaw);
           const pace = speed * (actor.alarm > 0 ? pet ? 2.6 : 1.85 : 1);
           const old = actor.progress;
-          actor.alarm = Math.max(0, actor.alarm - delta);
           if (Math.abs(old + actor.direction * pace * delta) >= half) actor.direction *= -1;
           function clear(direction: number) {
             const ahead = T.MathUtils.clamp(old + direction * (pace * delta + .40), -half, half);
-            return !occupiedAt?.(plan.x + path.x + dx * ahead, pet ? .22 : .65,
+            return !occupiedAt(plan.x + path.x + dx * ahead, pet ? .22 : .65,
               plan.z + path.z + dz * ahead, pet ? .33 : .38);
           }
           if (clear(actor.direction)) actor.progress += actor.direction * pace * delta;
@@ -311,9 +317,9 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
           const px = path.x + dx * actor.progress, pz = path.z + dz * actor.progress;
           const travel = Math.abs(actor.progress - old);
           changed ||= travel > 0;
-          if (walker) {
-            walker.pose(travel, actor.alarm > 0, delta, reducedMotion);
-            walker.place(px, townGround + .047, pz, townGround + .047, facing, 10);
+          if (pedestrian) {
+            pedestrian.walker.pose(travel, actor.alarm > 0, delta, reducedMotion);
+            pedestrian.place(plan.x + px, townGround + .047, plan.z + pz, facing, plan.x, plan.z);
           } else if (pet) {
             routeTransform.position.set(px, townGround + .04 + (reducedMotion || !travel ? 0 : Math.abs(Math.sin(time * 8)) * .034), pz);
             pet.position.copy(routeTransform.position);
@@ -373,8 +379,8 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
     return { height: townGround, surface: 'grass' } as const;
   }
 
-  function vehicleContact(body: VehicleFootprint, firstHit = false): Contact | undefined {
-    let best: Contact | undefined;
+  function vehicleContact(body: VehicleFootprint, firstHit = false): PedestrianContact | undefined {
+    let best: PedestrianContact | undefined;
     const reach = Math.hypot(body.halfLength, body.halfWidth);
     if (forNearbyObstacles(body.x, body.z, reach, obstacle => {
       if (obstacle.material !== 'water' && (body.bottom >= obstacle.top || body.top <= obstacle.bottom)) return false;
@@ -388,9 +394,9 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
         const chunk = chunks.get(keyOf(col + dx, row + dz));
         if (!chunk) continue;
         for (const actor of residents.get(chunk.plan.key) ?? []) {
-          const position = actor.walker?.root.position ?? actor.pet!.position;
-          if (body.bottom >= position.y + (actor.pet ? .41 : 1.54) || body.top <= position.y) continue;
-          const contact = circleContact(body, chunk.plan.x + position.x, chunk.plan.z + position.z, actor.pet ? .29 : .32);
+          const position = actor.pet?.position;
+          const contact = position && body.bottom < position.y + .41 && body.top > position.y ?
+            circleContact(body, chunk.plan.x + position.x, chunk.plan.z + position.z, .29) : actor.pedestrian?.contact(body);
           if (contact && (!best || best.depth < contact.depth)) best = { ...contact, material: 'person' };
           if (contact && firstHit) return best;
         }
@@ -412,25 +418,31 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
         const chunk = chunks.get(keyOf(col + dx, row + dz));
         if (!chunk) continue;
         for (const actor of residents.get(chunk.plan.key) ?? []) {
-          if (y > (actor.pet ? .45 : 1.49)) continue;
-          const p = actor.walker?.root.position ?? actor.pet!.position;
-          if ((chunk.plan.x + p.x - x) ** 2 + (chunk.plan.z + p.z - z) ** 2 < (radius + (actor.pet ? .24 : .27)) ** 2) return true;
+          if (actor.pedestrian?.blocks(x, y, z, radius)) return true;
+          const p = actor.pet?.position;
+          if (p && y <= .45 && (chunk.plan.x + p.x - x) ** 2 + (chunk.plan.z + p.z - z) ** 2 < (radius + .24) ** 2) return true;
         }
       }
     }
     return false;
   }
 
+  const blocksScenery = (x: number, y: number, z: number, radius: number) =>
+    forNearbyObstacles(x, z, radius, obstacle => (obstacle.material === 'water' ||
+      (obstacle.top > y + .24 && obstacle.bottom < y + 1.62)) && footprintHitsCircle(obstacle, x, z, radius));
+
   return {
     root, origin, stepStreaming, closestPlace, interact, updateActivities, terrain, vehicleContact, obstaclesNear,
+    blocksScenery,
     reactToCrash(x: number, z: number, strength: number) {
       const { col, row } = atChunk(x, z);
       for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
         const chunk = chunks.get(keyOf(col + dx, row + dz));
         if (!chunk) continue;
         for (const actor of residents.get(chunk.plan.key) ?? []) {
-          const p = actor.walker?.root.position ?? actor.pet!.position;
-          const awayX = chunk.plan.x + p.x - x, awayZ = chunk.plan.z + p.z - z;
+          const p = actor.pedestrian?.point;
+          const awayX = (p?.x ?? chunk.plan.x + actor.pet!.position.x) - x;
+          const awayZ = (p?.z ?? chunk.plan.z + actor.pet!.position.z) - z;
           if (Math.hypot(awayX, awayZ) > 3 + strength * 7) continue;
           actor.alarm = 1.15 + strength;
           actor.direction = Math.sign(awayX * Math.sin(actor.path.yaw) + awayZ * Math.cos(actor.path.yaw)) || actor.direction;
@@ -444,8 +456,7 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
       return vehicleChunks;
     },
     blocksBody(x: number, y: number, z: number, radius: number) {
-      return forNearbyObstacles(x, z, radius, obstacle => (obstacle.material === 'water' ||
-        (obstacle.top > y + .24 && obstacle.bottom < y + 1.62)) && footprintHitsCircle(obstacle, x, z, radius)) || blocksResident(x, y, z, radius);
+      return blocksScenery(x, y, z, radius) || blocksResident(x, y, z, radius);
     },
     blocksCamera(x: number, y: number, z: number) {
       return forNearbyObstacles(x, z, .16, obstacle => y < obstacle.top + .16 && y > obstacle.bottom - .16 &&

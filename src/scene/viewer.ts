@@ -10,8 +10,9 @@ import { createDepthOfField } from './depth-of-field';
 import { atChunk, chunkKey, districtName } from './city-layout';
 import { createCityCrossings } from './city-crossings';
 import { createOpenWorld } from './open-world';
-import { createTownVehicles } from './town-vehicles';
-import { createWorldObjects, type PropContact } from './world-objects';
+import { createTownVehicles, type CityContact } from './town-vehicles';
+import { createWorldObjects } from './world-objects';
+import type { PedestrianSpace } from './pedestrian-impact';
 import { createImpactEffects } from './impact-effects';
 import { townGround } from './neighbourhood-streets';
 
@@ -139,7 +140,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       if (world && firstHit) return world;
       const loose = props.vehicleContact(body);
       const crossing = crossings.vehicleContact(body);
-      let hit: PropContact | undefined = world;
+      let hit: CityContact | undefined = world;
       for (const candidate of [loose, crossing]) if (candidate && (!hit || candidate.depth > hit.depth)) hit = candidate;
       return hit;
     },
@@ -171,6 +172,12 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     return vehicles.approaching(x, y, z, radius) || props.blocks(x, y - .25, z, radius, .6) ||
       !vehicles.occupied && y < p.y + 1.55 && y + .35 > p.y && (p.x - x) ** 2 + (p.z - z) ** 2 < (radius + .29) ** 2;
   }
+  const pedestrianSpace: PedestrianSpace = {
+    ground: (x, z) => terrain(x, z).height,
+    blocked: (x, y, z, radius) => openWorld.blocksScenery(x, y, z, radius) ||
+      walkWorld.blocksScenery(x, y, z, radius) || crossings.blocksPost(x, y, z, radius) || props.blocks(x, y + .035, z, radius, 1.5),
+    approaching: hazardAhead,
+  };
   walkWorld.setExtraCollision({
     body: (x, y, z, radius) => openWorld.blocksBody(x, y, z, radius) || props.blocks(x, y + .035, z, radius, 1.56) ||
       crossings.blocks(x, y, z, radius) || vehicles.hitsVehicle(x, y + .41, z, radius),
@@ -700,11 +707,11 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       if (vehicles.update(delta, x, z, walker.driveInput(), reducedMotion.matches, travelDirection, trafficQuality, walker.position.y)) needsRender = true;
       const occupied = vehicles.occupied;
       if (walker.update(delta, reducedMotion.matches, occupied?.state, occupied?.model.length)) needsRender = true;
-      if (crossings.update(traffic.nodes, x, z, traffic.time, delta, reducedMotion.matches, traffic.junctionFree, hazardAhead)) needsRender = true;
+      if (crossings.update(traffic.nodes, x, z, traffic.time, delta, reducedMotion.matches, traffic.junctionFree, hazardAhead, pedestrianSpace)) needsRender = true;
       traffic.setCrossings(crossings.present);
       if (lighting.follow(walker.position.x - openWorld.origin.x, walker.position.z - openWorld.origin.z)) renderer.shadowMap.needsUpdate = needsRender = true;
       showExplorationStatus(now);
-      if (openWorld.updateActivities(x, z, now / 1000, delta, reducedMotion.matches, hazardAhead)) needsRender = true;
+      if (openWorld.updateActivities(x, z, now / 1000, delta, reducedMotion.matches, hazardAhead, pedestrianSpace)) needsRender = true;
       if (effects.update(delta, openWorld.origin)) needsRender = true;
     }
     if (neighbourhood.root.visible && !reducedMotion.matches && (walking || (!held && !flight && horizontal / camera.zoom < 63)) && now - previousMotion > 48) {

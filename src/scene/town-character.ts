@@ -89,6 +89,7 @@ export function createTownCharacter(material: Surface, jacket = coat) {
     const wave = phase * Math.PI * 2;
     hips.position.y = .797 - blend * ((running ? .081 : .05) - Math.cos(2 * wave) * .017);
     torso.rotation.set((running ? .12 : .04) * blend, Math.sin(wave) * .09 * blend, Math.cos(wave) * .037 * blend);
+    head.rotation.x = 0;
     head.rotation.y = -torso.rotation.y * .65;
 
     for (const [i, { upper, lower, foot }] of legs.entries()) {
@@ -103,15 +104,37 @@ export function createTownCharacter(material: Surface, jacket = coat) {
       lower.rotation.x = Math.PI - Math.acos(T.MathUtils.clamp((thigh ** 2 + shin ** 2 - reach ** 2) / (2 * thigh * shin), -1, 1));
       foot.rotation.x = -(upper.rotation.x + lower.rotation.x);
       arms[i].rotation.x = z * (running ? 1.65 : 1.25);
+      arms[i].rotation.z = i === 0 ? -.125 : .125;
     }
     return true;
   }
 
   function place(x: number, y: number, z: number, floor: number, yaw: number, cameraDistance: number) {
     root.position.set(x, floor, z);
-    body.position.y = y - floor;
-    body.rotation.y = yaw;
+    body.position.set(0, y - floor, 0);
+    body.rotation.set(0, yaw, 0, 'YXZ');
     body.visible = cameraDistance > .88;
+  }
+
+  function impactPose(yaw: number, tilt: number, lift: number, ragdoll: number, time: number, bank: number) {
+    const pivot = Math.sin(tilt);
+    // Rotate around the hips so a toppled figure lands near the contact footprint.
+    body.rotation.set(-tilt - Math.sin(time * 15) * ragdoll * .44, yaw, ragdoll * bank * .9, 'YXZ');
+    body.position.set(0, .78, 0).applyQuaternion(body.quaternion).negate();
+    body.position.y += .78 * Math.cos(tilt) + lift + pivot * .24;
+    hips.position.y = .797;
+    torso.rotation.set(ragdoll * Math.sin(time * 16) * .78, 0, ragdoll * bank * Math.cos(time * 14) * .54);
+    head.rotation.x = ragdoll * Math.sin(time * 20 + 1) * .71;
+    head.rotation.y = 0;
+    for (const [i, { upper, lower, foot }] of legs.entries()) {
+      const lag = i * 1.85;
+      upper.rotation.x = -pivot * (.14 + i * .24) + ragdoll * Math.sin(time * 18 + lag) * 1.45;
+      lower.rotation.x = pivot * (.45 - i * .21) + ragdoll * (.45 + .45 * Math.sin(time * 16 + lag + .45));
+      foot.rotation.x = ragdoll * Math.sin(time * 21 + lag) * .55;
+      arms[i].rotation.x = -tilt * (.57 + i * .26) - ragdoll * Math.sin(time * 17 + lag) * 1.65;
+      arms[i].rotation.z = (i === 0 ? -1 : 1) * (.125 + ragdoll * (.7 + .31 * Math.sin(time * 19 + lag)));
+    }
+    blend = 1; // Resume the walking pose even if the character is standing still.
   }
 
   function sitOnScooter(grips: readonly T.Object3D[], saddle?: T.Vector3) {
@@ -132,5 +155,5 @@ export function createTownCharacter(material: Surface, jacket = coat) {
   }
 
   pose(0, false, 0, true);
-  return { root, pose, place, sitOnScooter };
+  return { root, pose, place, impactPose, sitOnScooter };
 }

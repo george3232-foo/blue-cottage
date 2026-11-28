@@ -3,13 +3,14 @@ import { hubKey, type ParkingSpace } from './city-layout';
 import { batch, box, cylinder } from './geometry';
 import type { Materials } from './materials';
 import { townGround } from './neighbourhood-streets';
+import { trackPedestrian, type Pedestrian, type PedestrianContact, type PedestrianSpace } from './pedestrian-impact';
 import { createTownCharacter } from './town-character';
 import { signalColors, type Point, type RoadNode } from './traffic-roads';
-import { circleContact, footprintContact, footprintHitsCircle, type Contact, type VehicleFootprint } from './vehicle-physics';
+import { footprintContact, footprintHitsCircle, type VehicleFootprint } from './vehicle-physics';
 
 type Walker = ReturnType<typeof createTownCharacter>;
-type Crossing = { walker: Walker; node: RoadNode; acrossX: boolean; side: number; distance: number; readyAt: number; alarm: number; point: Point };
-type Passenger = { walker: Walker; from: Point; to: Point; progress: number; available: () => boolean };
+type Crossing = { pedestrian: Pedestrian; node: RoadNode; acrossX: boolean; side: number; distance: number; readyAt: number; alarm: number };
+type Passenger = { pedestrian: Pedestrian; from: Point; to: Point; progress: number; available: () => boolean };
 
 const colors = [0x9b6750, 0x6f8b68, 0x7c789b, 0xc49d58, 0x537f93];
 const signalOn = [0xff392a, 0xffbc24, 0x57ff99].map(color => new T.Color(color));
@@ -37,7 +38,6 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
   const passengers: Passenger[] = [];
   const pool: Walker[] = [];
   const present: Point[] = [];
-  const people: Point[] = [];
   const posts = new Map<string, VehicleFootprint[]>();
   let castSize = 0;
   let signalsAt = -1;
@@ -102,7 +102,8 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
   }
 
   function update(nodes: Iterable<RoadNode>, x: number, z: number, clock: number, dt: number, reduced: boolean,
-    freeJunction: (id: string) => boolean, approaching: (x: number, y: number, z: number, r: number) => boolean) {
+    freeJunction: (id: string) => boolean, approaching: (x: number, y: number, z: number, r: number) => boolean,
+    pedestrianSpace: PedestrianSpace) {
     root.position.set(-origin.x, 0, -origin.z);
     const refresh = clock - signalsAt > .19 || (lastCenter.x-x)**2 + (lastCenter.y-z)**2 > 12;
     const nearby = refresh ? [...nodes] : [];
@@ -115,22 +116,25 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
           crossing.has(node.id) || crossing.size >= (mobile ? 3 : 6)) continue;
         const acrossX = node.plan.key !== hubKey && (node.gx + node.gz) % 2 === 0;
         const side = (node.plan.seed + node.gx) % 2 ? -1 : 1;
-        const point = positionAt(node,acrossX,side*3.84);
         const walker = hire();
         walker.root.name = 'Pedestrian at a zebra crossing';
-        crossing.set(node.id,{ walker,node,acrossX,side,distance:0,readyAt:clock+1+node.offset%6,alarm:0,point });
+        crossing.set(node.id,{ pedestrian:trackPedestrian(walker),node,acrossX,side,distance:0,readyAt:clock+1+node.offset%6,alarm:0 });
       }
     }
     present.length = 0;
-    people.length = 0;
     for (const [id, actor] of crossing) {
-      const { node, acrossX, side, walker } = actor;
+      const { node, acrossX, side, pedestrian } = actor;
+      const { walker } = pedestrian;
       if (Math.hypot(node.x-x,node.z-z) > 79) {
         release(walker);
         crossing.delete(id);
         continue;
       }
       actor.alarm = Math.max(0, actor.alarm - dt);
+      if (pedestrian.recover(dt, reduced, pedestrianSpace)) {
+        present.push(pedestrian.point);
+        continue;
+      }
       const light = signalColors(node,clock)[acrossX ? 1 : 0];
       if (!actor.distance && clock >= actor.readyAt && (!node.signal || light === 0) && freeJunction(id)) {
         let clear = true;
@@ -154,29 +158,30 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
           actor.distance = 0;
           actor.side = -side;
           actor.readyAt = clock + 5 + node.offset%8;
-        } else present.push(actor.point);
+        } else present.push(pedestrian.point);
       }
-      Object.assign(actor.point,positionAt(node,acrossX,actor.side*(3.84-actor.distance)));
-      people.push(actor.point);
+      const point = positionAt(node,acrossX,actor.side*(3.84-actor.distance));
       const yaw = (acrossX ? -actor.side*Math.PI/2 : actor.side > 0 ? Math.PI : 0) + (gait < 0 ? Math.PI : 0);
       walker.pose(Math.abs(gait),actor.alarm > 0,dt,reduced);
-      walker.place(actor.point.x,townGround+.06,actor.point.z,townGround+.06,yaw,10);
+      pedestrian.place(point.x,townGround+.06,point.z,yaw);
     }
 
     for (let i=passengers.length-1;i>=0;i--) {
       const rider = passengers[i];
-      if (!rider.available() || rider.progress >= 1 || Math.hypot(rider.to.x-x,rider.to.z-z) > 70) {
-        release(rider.walker);
+      const { pedestrian } = rider;
+      const nearby = rider.progress < 1 && Math.hypot(rider.to.x-x,rider.to.z-z) <= 70;
+      if (nearby && pedestrian.recover(dt, reduced, pedestrianSpace)) continue;
+      if (!nearby || !rider.available()) {
+        release(pedestrian.walker);
         passengers.splice(i,1);
         continue;
       }
       rider.progress = Math.min(1,rider.progress + dt * .48);
       const t = rider.progress;
-      rider.walker.pose(dt*1.12,false,dt,reduced);
+      pedestrian.walker.pose(dt*1.12,false,dt,reduced);
       const px = T.MathUtils.lerp(rider.from.x,rider.to.x,t), pz = T.MathUtils.lerp(rider.from.z,rider.to.z,t);
-      if (t < .78) people.push({ x: px, z: pz });
       const yaw = Math.atan2(rider.to.x-rider.from.x,rider.to.z-rider.from.z);
-      rider.walker.place(px,townGround+.08,pz,townGround+.08,yaw,10);
+      pedestrian.place(px,townGround+.08,pz,yaw);
     }
     return refresh || crossing.size > 0 || passengers.length > 0;
   }
@@ -187,32 +192,42 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
     }
   }
 
+  function blocksPost(x: number, y: number, z: number, radius: number) {
+    for (const post of nearPosts(x, z, radius + .14)) {
+      if (y < post.top && footprintHitsCircle(post, x, z, radius)) return true;
+    }
+    return false;
+  }
+
   return {
-    root, update, get present() { return present; },
+    root, update, blocksPost, get present() { return present; },
     reactToCrash(x: number, z: number, strength: number, clock: number) {
       for (const actor of crossing.values()) {
-        if (Math.hypot(actor.point.x - x, actor.point.z - z) > 3 + strength * 7) continue;
+        if (Math.hypot(actor.pedestrian.point.x - x, actor.pedestrian.point.z - z) > 3 + strength * 7) continue;
         actor.alarm = 1.15 + strength;
         actor.readyAt = Math.max(actor.readyAt, clock + actor.alarm);
       }
     },
-    vehicleContact(body: VehicleFootprint): Contact | undefined {
+    vehicleContact(body: VehicleFootprint): PedestrianContact | undefined {
       for (const post of nearPosts(body.x, body.z, Math.hypot(body.halfWidth, body.halfLength))) {
         if (body.bottom >= post.top) continue;
         const hit = footprintContact(body, post);
         if (hit) return { ...hit, material: 'metal' };
       }
-      for (const person of people) {
-        if (body.bottom >= 1.53) break;
-        const hit = circleContact(body, person.x, person.z, .30);
-        if (hit) return { ...hit, material: 'person' };
+      for (const { pedestrian } of crossing.values()) {
+        const hit = pedestrian.contact(body);
+        if (hit) return hit;
+      }
+      for (const { pedestrian, progress } of passengers) {
+        if (progress >= .78) continue;
+        const hit = pedestrian.contact(body);
+        if (hit) return hit;
       }
     },
     blocks(x: number, y: number, z: number, radius: number) {
-      for (const post of nearPosts(x, z, radius + .14)) {
-        if (y < post.top && footprintHitsCircle(post, x, z, radius)) return true;
-      }
-      return y < 1.47 && people.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (radius + .26) ** 2);
+      if (blocksPost(x, y, z, radius)) return true;
+      for (const { pedestrian } of crossing.values()) if (pedestrian.blocks(x, y, z, radius)) return true;
+      return passengers.some(({ pedestrian, progress }) => progress < .78 && pedestrian.blocks(x, y, z, radius));
     },
     board(bay: ParkingSpace, door: Point, available: () => boolean) {
       if (!bay.curb || passengers.length >= 4) return;
@@ -220,8 +235,9 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
       const walker = hire();
       walker.root.name = 'Boarding Harbor Loop passenger';
       const from = { x: door.x - side * 1.55, z: door.z - side * .78 };
-      walker.place(from.x,townGround+.08,from.z,townGround+.08,bay.yaw,10);
-      passengers.push({ walker, from, to: door, progress: 0, available });
+      const pedestrian = trackPedestrian(walker);
+      pedestrian.place(from.x,townGround+.08,from.z,bay.yaw);
+      passengers.push({ pedestrian, from, to: door, progress: 0, available });
     },
   };
 }

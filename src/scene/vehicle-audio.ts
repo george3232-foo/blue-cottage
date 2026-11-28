@@ -76,10 +76,10 @@ export function createVehicleAudio() {
   }
 
   function contact(material: ContactMaterial, intensity: number, pan = 0) {
-    if (!enabled || !context || !noise || context.state !== 'running' || material === 'person') return;
-    const profile: Record<Exclude<ContactMaterial, 'person'>, [frequency: number, duration: number, resonance: number]> = {
+    if (!enabled || !context || !noise || context.state !== 'running') return;
+    const profile: Record<ContactMaterial, [frequency: number, duration: number, resonance: number]> = {
       stone: [180, .19, .7], wood: [580, .14, 1.25], metal: [1560, .31, 2.4],
-      glass: [4200, .33, 2.2], water: [720, .27, .6], rubber: [2050, .31, 5],
+      glass: [4200, .33, 2.2], water: [720, .27, .6], rubber: [2050, .31, 5], person: [225, .13, .68],
     };
     const [tone, duration, resonance] = profile[material];
     const now = context.currentTime;
