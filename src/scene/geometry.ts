@@ -17,6 +17,23 @@ export const point = ([x, y, z]: XYZ) => new T.Vector3(x, y, z);
 const white = new T.Color(0xffffff);
 const plainCube = new T.BoxGeometry();
 const oval = new T.SphereGeometry(1, 20, 14);
+const contactPlane = new T.PlaneGeometry(1, 1);
+const contactShade = new T.ShaderMaterial({
+  transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+  fragmentShader: `varying vec2 vUv;
+    void main() { float r = length(vUv * 2. - 1.); gl_FragColor = vec4(.16, .13, .11, .32 * (1. - smoothstep(.13, 1., r))); }`,
+});
+
+export function contactShadow(width: number, length: number, y: number) {
+  const shade = new T.Mesh(contactPlane, contactShade);
+  shade.name = 'Soft contact shadow';
+  shade.scale.set(width, length, 1);
+  shade.position.y = y;
+  shade.rotation.x = -Math.PI / 2;
+  shade.raycast = () => {};
+  return shade;
+}
 
 export function mesh(group: T.Group, name: string, geometry: T.BufferGeometry, material: Surface, at: XYZ = [0, 0, 0], tint: Tint = white) {
   const object = new T.Mesh(geometry, material);

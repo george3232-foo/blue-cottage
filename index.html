@@ -39,15 +39,32 @@
           </select>
         </label>
         <button id="walk-exit" class="walk-exit" type="button" hidden>Exit walk <kbd>Esc</kbd></button>
+        <div id="exploration-ui" class="exploration-ui" hidden>
+          <p id="exploration-status"></p>
+          <button id="interact-button" type="button" hidden><span></span> <kbd>F</kbd></button>
+          <div id="driving-controls" class="driving-controls" role="group" aria-label="Driving controls" hidden>
+            <button id="drive-camera" type="button" aria-pressed="true" title="Speed-responsive camera (C)">Chase</button>
+            <button id="vehicle-lights" type="button" title="Toggle headlamps (L)">Lights</button>
+            <button id="vehicle-horn" type="button" title="Sound horn (H)">Horn</button>
+          </div>
+          <button id="traffic-sound" type="button" aria-pressed="true" title="Toggle traffic audio (M)">Sound</button>
+        </div>
         <p id="walk-guide" class="walk-guide" hidden>
-          <span class="walk-key-hint"><kbd>WASD</kbd> or <kbd>↑ ↓ ← →</kbd> Move <i></i> <kbd>Shift</kbd> Jog <i></i> Drag to look</span>
-          <span class="walk-touch-hint">Hold arrows to move <i></i> Drag to look</span>
+          <span id="on-foot-hint">
+            <span class="walk-key-hint"><kbd>WASD</kbd> Move <i></i> <kbd>Shift</kbd> Jog <i></i> <kbd>F</kbd> Interact <i></i> Drag to look</span>
+            <span class="walk-touch-hint">Hold arrows to move <i></i> Drag to look</span>
+          </span>
+          <span id="driving-hint" hidden>
+            <span class="walk-key-hint"><kbd>WASD</kbd> Drive <i></i> <kbd>Space</kbd> Brake <i></i> <kbd>F</kbd> Exit when stopped</span>
+            <span class="walk-touch-hint">↑ Accelerate <i></i> ↓ Reverse <i></i> Brake to exit</span>
+          </span>
         </p>
-        <div id="walk-pad" class="walk-pad" role="group" aria-label="Walking controls" hidden>
-          <button type="button" data-walk-direction="forward" aria-label="Walk forward">↑</button>
-          <button type="button" data-walk-direction="left" aria-label="Walk left">←</button>
-          <button type="button" data-walk-direction="backward" aria-label="Walk backward">↓</button>
-          <button type="button" data-walk-direction="right" aria-label="Walk right">→</button>
+        <div id="walk-pad" class="walk-pad" role="group" aria-label="Movement controls" hidden>
+          <button type="button" data-walk-direction="forward" aria-label="Forward">↑</button>
+          <button type="button" data-walk-direction="left" aria-label="Left">←</button>
+          <button type="button" data-walk-direction="backward" aria-label="Backward">↓</button>
+          <button type="button" data-walk-direction="right" aria-label="Right">→</button>
+          <button id="brake-button" type="button" data-walk-direction="brake" hidden>Brake</button>
         </div>
         <aside id="inspector" class="inspector" aria-labelledby="part-name" hidden>
           <div class="inspector-top"><p class="kicker" id="part-category"></p><button id="dismiss-part" class="icon-button" type="button" aria-label="Close object details">×</button></div>

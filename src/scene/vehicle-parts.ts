@@ -27,12 +27,23 @@ function reflectionMap() {
 }
 
 const reflections = reflectionMap();
-export const vehiclePaint = new T.MeshPhysicalMaterial({ name: 'vehicle enamel', vertexColors: true, roughness: .34, clearcoat: .66, clearcoatRoughness: .24, envMap: reflections, envMapIntensity: .47 });
+export const vehiclePaint = new T.MeshPhysicalMaterial({ name: 'vehicle enamel', vertexColors: true, roughness: .37, clearcoat: .53, clearcoatRoughness: .30, envMap: reflections, envMapIntensity: .40 });
 export const vehicleGlass = new T.MeshPhysicalMaterial({ name: 'vehicle glazing', vertexColors: true, roughness: .27, clearcoat: .72, clearcoatRoughness: .20, specularIntensity: .62, envMap: reflections, envMapIntensity: .64 });
 export const rubber = new T.MeshStandardMaterial({ name: 'rubber and plastic', vertexColors: true, roughness: .79 });
 export const brightMetal = new T.MeshStandardMaterial({ name: 'polished fittings', vertexColors: true, roughness: .28, metalness: .54, envMap: reflections, envMapIntensity: .69 });
 export const tireBlack = 0x26272a;
 export const chrome = 0xbfc5c6;
+
+export function vehicleLamp(parent: T.Group, name: string, x: number, y: number, z: number, width: number, height: number,
+  color: number, litOnly = false, geometry: T.BufferGeometry = new T.BoxGeometry(width,height,.013)) {
+  const mesh = new T.Mesh(geometry, new T.MeshBasicMaterial({ color }));
+  mesh.name = name;
+  mesh.position.set(x,y,z);
+  mesh.userData.litOnly = litOnly;
+  mesh.visible = !litOnly;
+  parent.add(mesh);
+  return mesh;
+}
 
 export function axleDisc(parent: T.Group, name: string, at: XYZ, radius: number, depth: number, tint: number) {
   const disc = cylinder(parent, name, radius, radius, depth, at, brightMetal, tint, 24);
@@ -61,10 +72,7 @@ export function roadWheel(parent: T.Group, at: XYZ, radius: number, width: numbe
   }
 }
 
-export function numberPlate(parent: T.Group, label: string, at: XYZ, rear = false, width = .42) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
+export function paintPlate(canvas: HTMLCanvasElement, label: string, rear: boolean) {
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = rear ? '#f1c25a' : '#e8e8dc';
   ctx.fillRect(0, 0, 256, 64);
@@ -76,9 +84,17 @@ export function numberPlate(parent: T.Group, label: string, at: XYZ, rear = fals
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, 128, 34);
+}
+
+export function numberPlate(parent: T.Group, label: string, at: XYZ, rear = false, width = .42) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  paintPlate(canvas, label, rear);
   const map = new T.CanvasTexture(canvas);
   map.colorSpace = T.SRGBColorSpace;
   map.anisotropy = 4;
   const plate = mesh(parent, `${label} enamel number plate`, new T.PlaneGeometry(width, width * .25), new T.MeshStandardMaterial({ map, roughness: .49, vertexColors: true }), at);
   if (rear) plate.rotation.y = Math.PI;
+  return plate;
 }

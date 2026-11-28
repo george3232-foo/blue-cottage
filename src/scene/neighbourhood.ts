@@ -1,17 +1,18 @@
 import * as T from 'three';
+import type { CityPlace } from './city-block';
 import { batch, box, cylinder, random, type XYZ } from './geometry';
 import type { ScenePart } from './cottage';
 import type { Materials } from './materials';
 import { bird, butterfly, cat, dog, rabbit } from './neighbourhood-animals';
-import { car, type CarStyle } from './neighbourhood-cars';
 import { lighthouse, waterfront, windmill } from './neighbourhood-coast';
 import { bench, daisies, fixture, flowerBox, iron, pebble, pot, rail, sign, timber, tree, tube } from './neighbourhood-craft';
-import { bicycle, scooter } from './neighbourhood-cycles';
+import { bicycle } from './neighbourhood-cycles';
 import { buildFlats, buildHome, flats, homes, workshop } from './neighbourhood-homes';
 import { gazebo, greens, makeFountain, market, parkGrounds, playground, type Motion } from './neighbourhood-park';
 import { buildShop, shops } from './neighbourhood-shops';
 import { buildStreets, cobbles, curbFittings, highStreetWalkBack, shelter, stopSign, streetLamp, wasteBin, westLoopWalkEdge } from './neighbourhood-streets';
 import type { WalkWorld } from './walk-world';
+import type { CarSpec, VehicleSpec } from './town-vehicles';
 
 function finishLot(group: T.Group, moving: T.Group[] = []) {
   group.updateWorldMatrix(true, true);
@@ -165,7 +166,12 @@ export function createNeighbourhood(m: Materials, walkWorld: WalkWorld) {
   }, cfg.yaw);
   place('fountain-square', 'Fountain Square', 'Community park', 'White pickets and brick piers border a public garden with meandering gravel walks, picnic seating and a noticeboard for the Saturday seed swap.', [9.02, 0, 23.38], g => parkGrounds(g, m));
   const fountainAt: XYZ = [10.14, .068, 24.27];
-  place('fountain', 'The two-tier fountain', 'Fountain Square', 'Limestone coping circles bright blue water. Thin streams spill from two turned bowls into the lower basin.', fountainAt, g => [makeFountain(g, m, motions, fountainAt)]);
+  const fountain: CityPlace = { id: 'fountain-square-jets', label: 'Fountain Square fountain', x: fountainAt[0], z: fountainAt[2] + 2.65, open: true };
+  place('fountain', 'The two-tier fountain', 'Fountain Square', 'Limestone coping circles bright blue water. Thin streams spill from two turned bowls into the lower basin.', fountainAt, g => {
+    const jets = makeFountain(g, m, motions, fountainAt);
+    fountain.water = jets;
+    return [jets];
+  });
   place('gazebo', 'Terracotta gazebo', 'Fountain Square', 'An octagonal cedar pavilion with individually laid clay tiles, braced columns and a turned finial.', [2.72, .042, 19.91], g => gazebo(g, m));
   place('playground', 'The playground', 'Fountain Square', 'A yellow slide, blue climbing frame, two swings and a seesaw sit on a rounded rubber play surface.', [16.66, .021, 19.08], g => playground(g, m));
   place('saturday-market', 'Saturday Market', 'Market Court', 'Three striped stalls sell orchard fruit, honey and seed pots beside the bookstore.', [-27.15, 0, 21.96], g => {
@@ -183,18 +189,26 @@ export function createNeighbourhood(m: Materials, walkWorld: WalkWorld) {
   place('windmill', 'Windmill above the shore', 'Waterfront landmark', 'Four lattice sails turn over a tapered timber tower, with bracing and a little maintenance platform.', windmillAt, g => [windmill(g, m, motions, windmillAt)], .15);
   place('bus-stop', 'Fountain Square bus stop', 'Transit', 'The blue enamel shelter serves route 03, the Harbor Loop. Timetables and a windscreen sit behind the slatted bench.', [34.60, 0, 14.86], g => shelter(g, m), -.06);
   place('street-fittings', 'Street furniture', 'Public realm', 'Cast lanterns, iron stop signs, a red hydrant and small street fittings mark the corners.', [0, 0, 0], g => streetCorner(g, m));
-  const cars: [label: string, at: XYZ, yaw: number, color: number, style: CarStyle, plate: string][] = [
-    ['Cherry runabout', [-10.44, -.132, 27.41], -.38, 0xc9362e, 'runabout', 'BC 14'],
-    ['Blue town car', [-1.88, -.132, 11.20], 1.28, 0x2e609d, 'hatchback', 'BC 03'],
-    ['Yellow hatchback', [28.33, -.132, 11.13], 1.28, 0xe7af21, 'hatchback', 'BC 17'],
-    ['Green delivery wagon', [-29.87, -.132, 7.56], -1.57, 0x5c846e, 'delivery', 'BC 08'],
-    ['Apricot station wagon', [18.8, -.132, 38.11], 1.60, 0xc4815e, 'wagon', 'BC 51'],
-    ['Cream service car', [-31.04, -.132, -8.93], 1.52, 0xcab28b, 'delivery', 'BC 26'],
+  const carLots: [label: string, at: XYZ, yaw: number, color: number, style: CarSpec['style'], plate: string][] = [
+    ['Cherry runabout', [-10.44, -.132, 27.41], -.38, 0xd62c29, 'runabout', 'BC 14'],
+    ['Blue town car', [-1.88, -.132, 11.20], 1.28, 0x5a8bb8, 'towncar', 'BC 03'],
+    ['Yellow hatchback', [28.33, -.132, 11.13], 1.28, 0xf0b81d, 'hatchback', 'BC 17'],
+    ['Green delivery wagon', [-29.87, -.132, 7.56], -1.57, 0x668d52, 'delivery', 'BC 08'],
+    ['Apricot station wagon', [18.8, -.132, 38.11], 1.60, 0xe87f4c, 'wagon', 'BC 51'],
+    ['Cream service car', [-36.5, -.132, -9.6], Math.PI / 2, 0xe8d8b5, 'service', 'BC 26'],
   ];
-  for (const [i, [name, at, yaw, color, style, plate]] of cars.entries()) {
-    place(`street-car-${i}`, name, 'Street transport', `A ${style === 'delivery' ? 'compact panel wagon' : 'compact town car'} with enamel paint, chrome trim and registration ${plate}.`, at, g => car(g, color, style, plate), yaw);
-  }
-  place('blue-scooter', 'Blue scooter', 'Street transport', 'A blue step-through scooter with rounded engine cowls, a brown saddle, and a kickstand beside the park fence.', [24.07, .019, 29.90], scooter, .42, -.075);
+  const vehicles: VehicleSpec[] = carLots.map(([label, [x, , z], yaw, color, style, plate], i): CarSpec =>
+    ({ id: `street-car-${i}`, label, x, z, yaw, color, style, plate }));
+  // The model's reference placements stay intact; in Walk the running lanes are kept clear.
+  const walkParking = [
+    { x: -16.36, z: 40.14, yaw: Math.PI / 2 },
+    { x: -1.88, z: 13.13, yaw: -Math.PI / 2 },
+    { x: 37.37, z: 4.93, yaw: Math.PI / 2 },
+    { x: -29.87, z: 6.62, yaw: -Math.PI / 2 },
+    { x: 18.8, z: 40.14, yaw: Math.PI / 2 },
+  ];
+  for (const [i, pose] of walkParking.entries()) (vehicles[i] as CarSpec).walkParking = pose;
+  vehicles.push({ id: 'blue-scooter', label: 'Blue scooter', x: 25.82, z: 29.9, yaw: .05, style: 'scooter', plate: 'BC 52' });
   place('cafe-bicycle', 'The café bicycle', 'Street transport', 'A delivery bicycle with a wicker basket, a diamond frame and fine spokes.', [17.17, .006, 4.65], g => bicycle(g, m, 0x9f6458, true), -.40, .092);
   place('garden-bicycle', 'The garden bicycle', 'Street transport', 'A sage bicycle left by the allotment for the afternoon.', [-10.3, .012, -10.51], g => bicycle(g, m, 0x718b64, false), 1.20);
 
@@ -214,5 +228,5 @@ export function createNeighbourhood(m: Materials, walkWorld: WalkWorld) {
   }
   root.updateWorldMatrix(true, true);
   const bounds = new Map(parts.map(part => [part.group, new T.Box3().setFromObject(part.group)]));
-  return { root, parts, motions, bounds };
+  return { root, parts, motions, bounds, vehicles, fountain };
 }

@@ -40,6 +40,18 @@ const district = element<HTMLSelectElement>('district-select');
 const walk = element<HTMLButtonElement>('walk-button');
 const exitWalk = element<HTMLButtonElement>('walk-exit');
 const walkPad = element('walk-pad');
+const explorationUi = element('exploration-ui');
+const explorationStatus = element('exploration-status');
+const interact = element<HTMLButtonElement>('interact-button');
+const interactLabel = interact.querySelector('span')!;
+const onFootHint = element('on-foot-hint');
+const drivingHint = element('driving-hint');
+const brakeButton = element('brake-button');
+const drivingControls = element('driving-controls');
+const driveCamera = element('drive-camera');
+const vehicleLights = element('vehicle-lights');
+const vehicleHorn = element('vehicle-horn');
+const trafficSound = element('traffic-sound');
 const walkKeys: Partial<Record<string, WalkInput>> = {
   w: 'forward', arrowup: 'forward', s: 'backward', arrowdown: 'backward',
   a: 'left', arrowleft: 'left', d: 'right', arrowright: 'right', shift: 'jog',
@@ -60,7 +72,8 @@ const zoomOut = element<HTMLButtonElement>('zoom-out');
 const zoomIn = element<HTMLButtonElement>('zoom-in');
 const reset = element<HTMLButtonElement>('reset-button');
 let selectedDoor: DoorId | undefined;
-let walking = false;
+  let walking = false;
+let driving = false;
 
 function fillInspector(part?: ScenePart) {
   inspector.hidden = !part;
@@ -86,15 +99,33 @@ requestAnimationFrame(() => {
         explode.setAttribute('aria-pressed', String(exploded));
         stage.dataset.walking = String(walking);
         element('district-picker').hidden = element('orbit-guide').hidden = walking;
-        exitWalk.hidden = walkPad.hidden = element('walk-guide').hidden = !walking;
+        exitWalk.hidden = walkPad.hidden = explorationUi.hidden = element('walk-guide').hidden = !walking;
         element('view-label').textContent = exploded ? 'Exploded view' : viewLabels[mode];
         district.value = Array.from(district.options).some(option => option.value === mode) ? mode : 'town';
+      },
+      explore(inVehicle, action, status) {
+        driving = inVehicle;
+        stage.dataset.driving = String(driving);
+        element('view-label').textContent = driving ? 'Driving the town' : viewLabels.walk;
+        onFootHint.hidden = driving;
+        drivingHint.hidden = brakeButton.hidden = !driving;
+        drivingControls.hidden = !driving;
+        interact.hidden = !action;
+        interactLabel.textContent = action;
+        explorationStatus.textContent = status;
       },
     });
     const canvas = host.querySelector('canvas')!;
     load.hidden = true;
     for (const [preset, button] of viewButtons) button.onclick = () => viewer.setView(preset);
     walk.onclick = exitWalk.onclick = viewer.toggleWalk;
+    interact.onclick = viewer.interact;
+    const toggleChase = () => driveCamera.setAttribute('aria-pressed', String(viewer.toggleSpeedCamera()));
+    const toggleSound = () => trafficSound.setAttribute('aria-pressed', String(viewer.toggleSound()));
+    driveCamera.onclick = toggleChase;
+    trafficSound.onclick = toggleSound;
+    vehicleLights.onclick = viewer.toggleLights;
+    vehicleHorn.onclick = viewer.horn;
     for (const button of walkPad.querySelectorAll('button')) {
       const direction = button.dataset.walkDirection as WalkInput;
       button.addEventListener('pointerdown', event => {
@@ -144,7 +175,22 @@ requestAnimationFrame(() => {
     document.addEventListener('keydown', event => {
       if (dialog.open || event.target === district || event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
-      const direction = walkKeys[key];
+      if (walking && key === 'f') {
+        event.preventDefault();
+        if (!event.repeat) viewer.interact();
+        return;
+      }
+      if (walking && (key === 'm' || (driving && ['c', 'l', 'h'].includes(key)))) {
+        event.preventDefault();
+        if (!event.repeat) {
+          if (key === 'm') toggleSound();
+          else if (key === 'c') toggleChase();
+          else if (key === 'l') viewer.toggleLights();
+          else viewer.horn();
+        }
+        return;
+      }
+      const direction = walking && key === ' ' && event.target === canvas ? 'brake' : walkKeys[key];
       if (walking && direction) {
         event.preventDefault();
         viewer.setWalkInput(`key:${event.code || event.key}`, direction);

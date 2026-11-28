@@ -1,15 +1,15 @@
 import * as T from 'three';
 import type { Materials } from './materials';
-import { townBack, townFront, townGround, townMax, townMin } from './neighbourhood-streets';
+import { townGround } from './neighbourhood-streets';
 import { createTownCharacter } from './town-character';
+import type { VehicleState } from './vehicle-physics';
 import type { WalkWorld } from './walk-world';
 
-export type WalkInput = 'forward' | 'backward' | 'left' | 'right' | 'jog';
+export type WalkInput = 'forward' | 'backward' | 'left' | 'right' | 'jog' | 'brake';
 
 const bodyRadius = .28;
-const edgeMargin = .45;
 
-export function createTownWalk(world: WalkWorld, materials: Materials) {
+export function createTownWalk(world: WalkWorld, materials: Materials, origin: T.Vector3) {
   const character = createTownCharacter(materials.plain);
   const camera = new T.PerspectiveCamera(51, 1, .09, 250);
   character.root.visible = false;
@@ -25,7 +25,15 @@ export function createTownWalk(world: WalkWorld, materials: Materials) {
   let desiredHeading = heading;
   let distance = 5.35;
   let cameraArm = distance;
+  let chaseYaw = yaw;
+  let driveOrbit = 0;
+  let speedCamera = true;
+  let chaseSpeed = 0;
+  let draggingAt = 0;
+  let driving = false;
   let dirty = true;
+  const position = new T.Vector3(x, floor, z);
+  const lastOrigin = origin.clone();
   const pivot = new T.Vector3();
   const offset = new T.Vector3();
   const sample = new T.Vector3();
@@ -37,26 +45,52 @@ export function createTownWalk(world: WalkWorld, materials: Materials) {
   }
 
   function tryStep(nextX: number, nextZ: number) {
-    const xx = T.MathUtils.clamp(nextX, townMin + edgeMargin, townMax - edgeMargin);
-    const zz = T.MathUtils.clamp(nextZ, townBack + edgeMargin, townFront - edgeMargin);
-    const nextFloor = world.ground(xx, zz, floor);
-    if (world.blocksBody(xx, nextFloor, zz, bodyRadius)) return false;
-    x = xx;
-    z = zz;
+    const nextFloor = world.ground(nextX, nextZ, floor);
+    if (world.blocksBody(nextX, nextFloor, nextZ, bodyRadius)) return false;
+    x = nextX;
+    z = nextZ;
     floor = nextFloor;
     return true;
   }
 
-  function update(delta: number, reducedMotion: boolean) {
+  function driveInput() {
+    const controls = new Set(inputs.values());
+    return {
+      throttle: Number(controls.has('forward')) - Number(controls.has('backward')),
+      steering: Number(controls.has('left')) - Number(controls.has('right')),
+      brake: controls.has('brake'),
+    };
+  }
+
+  function update(delta: number, reducedMotion: boolean, vehicle?: VehicleState, vehicleSize = 3.6) {
     const active = new Set(inputs.values());
     const forward = Number(active.has('forward')) - Number(active.has('backward'));
     const side = Number(active.has('right')) - Number(active.has('left'));
     const jogging = active.has('jog');
-    const sin = Math.sin(yaw), cos = Math.cos(yaw);
     const oldX = x, oldY = y, oldZ = z;
-    const oldHeading = heading, oldArm = cameraArm;
+    const oldHeading = heading, oldArm = cameraArm, oldChaseYaw = chaseYaw;
+    const oldChaseSpeed = chaseSpeed;
+    const changedMode = driving !== Boolean(vehicle);
+    driving = Boolean(vehicle);
+    const originChanged = !lastOrigin.equals(origin);
+    lastOrigin.copy(origin);
 
-    if (forward || side) {
+    if (vehicle) {
+      x = vehicle.x;
+      z = vehicle.z;
+      y = floor = townGround;
+      if (changedMode) {
+        driveOrbit = 0;
+        chaseYaw = yaw;
+      }
+      if (Math.abs(vehicle.speed) > 1 && performance.now() - draggingAt > 1700) {
+        driveOrbit = T.MathUtils.damp(driveOrbit, 0, 2.5, delta);
+      }
+      const lead = speedCamera && !reducedMotion ? vehicle.steer * Math.min(.38, Math.abs(vehicle.speed) * .038) : 0;
+      const turn = T.MathUtils.euclideanModulo(Math.PI - vehicle.yaw + driveOrbit - chaseYaw - lead + Math.PI, Math.PI * 2) - Math.PI;
+      chaseYaw += reducedMotion ? turn : turn * (1 - Math.exp(-delta * 5.4));
+    } else if (forward || side) {
+      const sin = Math.sin(yaw), cos = Math.cos(yaw);
       const travel = (jogging ? 5.0 : 2.65) * delta;
       const steps = Math.max(1, Math.ceil(travel / .11));
       const stride = travel / (steps * Math.hypot(forward, side));
@@ -69,15 +103,22 @@ export function createTownWalk(world: WalkWorld, materials: Materials) {
       }
     }
     const travelled = Math.hypot(x - oldX, z - oldZ);
-    if (travelled > .00001) desiredHeading = Math.atan2(x - oldX, z - oldZ);
+    if (!driving && travelled > .00001) desiredHeading = Math.atan2(x - oldX, z - oldZ);
     const turn = T.MathUtils.euclideanModulo(desiredHeading - heading + Math.PI, 2 * Math.PI) - Math.PI;
     heading += reducedMotion || Math.abs(turn) < .002 ? turn : turn * (1 - Math.exp(-delta * 18));
     y = reducedMotion || Math.abs(floor - y) < .002 ? floor : T.MathUtils.damp(y, floor, 18, delta);
 
     // Pull the camera toward the player when a wall or awning crosses its boom.
-    pivot.set(x, y + 1.31, z);
-    const horizontal = Math.cos(pitch) * distance;
-    offset.set(-sin * horizontal + cos * .41, Math.sin(pitch) * distance, cos * horizontal + sin * .41);
+    const angle = driving ? chaseYaw : yaw;
+    const sin = Math.sin(angle), cos = Math.cos(angle);
+    const wantedSpeed = speedCamera && vehicle && !reducedMotion ? Math.min(1, Math.abs(vehicle.speed) / 19) : 0;
+    chaseSpeed = reducedMotion ? 0 : T.MathUtils.damp(chaseSpeed, wantedSpeed, 3.9, delta);
+    if (Math.abs(chaseSpeed - wantedSpeed) < .002) chaseSpeed = wantedSpeed;
+    const long = driving ? Math.max(0, vehicleSize - 4) : 0;
+    const boom = driving ? distance * 1.15 + 1.1 + long*.43 + chaseSpeed*2.1 : distance;
+    pivot.set(x, y + (driving ? 1.12 + long*.24 + chaseSpeed*.27 : 1.31), z);
+    const horizontal = Math.cos(pitch) * boom;
+    offset.set(-sin * horizontal + cos * .41, Math.sin(pitch) * boom, cos * horizontal + sin * .41);
     const low = world.ground(x + offset.x, z + offset.z, townGround);
     offset.y = Math.max(offset.y, low + .38 - pivot.y);
     const length = offset.length();
@@ -90,13 +131,21 @@ export function createTownWalk(world: WalkWorld, materials: Materials) {
       break;
     }
     cameraArm = reducedMotion || clear - cameraArm < .004 ? clear : T.MathUtils.damp(cameraArm, clear, 10, delta);
-    const changed = dirty || travelled > 0 || y !== oldY || heading !== oldHeading || cameraArm !== oldArm;
-    const animated = character.pose(travelled, jogging, delta, reducedMotion);
+    const changed = dirty || changedMode || originChanged || travelled > 0 || y !== oldY || heading !== oldHeading ||
+      cameraArm !== oldArm || chaseSpeed !== oldChaseSpeed || Math.abs(chaseYaw - oldChaseYaw) > .00001;
+    const animated = !driving && character.pose(travelled, jogging, delta, reducedMotion);
     if (changed) {
-      camera.position.copy(pivot).addScaledVector(offset, cameraArm / length);
-      camera.lookAt(lookAt.set(x + sin * .96, y + 1.39, z - cos * .96));
+      const ahead = driving ? 1.95 + long*.21 + chaseSpeed*2.12 : .96;
+      const fov = (camera.aspect < .85 ? 62 : 51) + (driving ? chaseSpeed * 7 : 0);
+      if (camera.fov !== fov) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+      camera.position.copy(pivot).addScaledVector(offset, cameraArm / length).sub(origin);
+      camera.lookAt(lookAt.set(x + sin * ahead - origin.x, y + (driving ? 1.10 + long*.14 : 1.39), z - cos * ahead - origin.z));
       camera.updateMatrixWorld();
-      character.place(x, y, z, floor, heading, cameraArm);
+      position.set(x, floor, z);
+      if (!driving) character.place(x - origin.x, y, z - origin.z, floor, heading, cameraArm);
     }
     dirty = false;
     return changed || animated;
@@ -106,11 +155,32 @@ export function createTownWalk(world: WalkWorld, materials: Materials) {
   return {
     root: character.root,
     camera,
+    position,
     setInput,
+    driveInput,
+    toggleSpeedCamera() {
+      speedCamera = !speedCamera;
+      dirty = true;
+      return speedCamera;
+    },
     clearInput: () => inputs.clear(),
     update,
+    leaveVehicle(exit: { x: number; z: number; yaw: number }) {
+      x = exit.x;
+      z = exit.z;
+      floor = y = world.ground(x, z, townGround);
+      yaw = chaseYaw;
+      desiredHeading = heading = exit.yaw;
+      position.set(x, floor, z);
+      dirty = true;
+    },
     look(dx: number, dy: number) {
-      yaw = T.MathUtils.euclideanModulo(yaw + dx * .005, Math.PI * 2);
+      if (driving) {
+        driveOrbit = T.MathUtils.euclideanModulo(driveOrbit + dx * .005 + Math.PI, Math.PI * 2) - Math.PI;
+        draggingAt = performance.now();
+      } else {
+        yaw = T.MathUtils.euclideanModulo(yaw + dx * .005, Math.PI * 2);
+      }
       pitch = T.MathUtils.clamp(pitch + dy * .0045, -.25, .93);
       dirty = true;
     },

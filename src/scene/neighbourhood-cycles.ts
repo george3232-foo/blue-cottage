@@ -1,8 +1,8 @@
 import * as T from 'three';
-import { box, cylinder, ellipsoid, mesh, surfacePatch, type XYZ } from './geometry';
+import { batch, box, cylinder, ellipsoid, mesh, surfacePatch, type XYZ } from './geometry';
 import type { Materials } from './materials';
-import { bar, tube } from './neighbourhood-craft';
-import { axleDisc, brightMetal, chrome, numberPlate, roadWheel, rubber, tireBlack, vehicleGlass, vehiclePaint } from './vehicle-parts';
+import { bar, fixture, tube } from './neighbourhood-craft';
+import { axleDisc, brightMetal, chrome, numberPlate, roadWheel, rubber, tireBlack, vehicleGlass, vehicleLamp, vehiclePaint } from './vehicle-parts';
 
 function mudguard(parent: T.Group, name: string, y: number, z: number, radius: number, width: number, start: number, end: number, tint: number) {
   const shell = surfacePatch(8, 20, (u, v) => {
@@ -97,19 +97,24 @@ export function bicycle(parent: T.Group, m: Materials, tint: number, hasBasket: 
   if (hasBasket) basket(parent, m);
 }
 
-export function scooter(parent: T.Group) {
-  const blue = 0x258abe, darkBlue = 0x257aa7;
-  const wheelY = .229, rear = -.574, front = .656;
-  roadWheel(parent, [0, wheelY, rear], wheelY, .138, [-1, 1], 5);
-  roadWheel(parent, [0, wheelY, front], wheelY, .138, [-1, 1], 5);
+export const scooterDimensions = { tireRadius: .229, rearAxle: -.574, frontAxle: .656, rear: -.91, front: .91 };
+
+export function scooter(root: T.Group, plate: string) {
+  const parent = fixture(root, 'Scooter body', [0, 0, 0]);
+  const steering = fixture(parent, 'Scooter steering', [0, 0, .44]);
+  const fork = fixture(steering, 'Front fork assembly', [0, 0, -.44]);
+  const blue = 0x278fcb, darkBlue = 0x236fa5;
+  const { tireRadius: wheelY, rearAxle: rear, frontAxle: front } = scooterDimensions;
+  const wheels = [fixture(parent, 'Rear scooter wheel', [0, wheelY, rear]), fixture(fork, 'Front scooter wheel', [0, wheelY, front])];
+  for (const wheel of wheels) roadWheel(wheel, [0, 0, 0], wheelY, .138, [-1, 1], 5);
   ellipsoid(parent, 'Pressed central rear frame', [.239, .266, .480], [0, .500, -.410], vehiclePaint, darkBlue);
   for (const side of [-1, 1]) {
-    ellipsoid(parent, 'Rounded removable side cowl', [.166, .238, .383], [side * .153, .500, -.474], vehiclePaint, blue);
+    ellipsoid(parent, 'Rounded removable side cowl', [.146, .204, .367], [side * .143, .488, -.465], vehiclePaint, blue);
     for (let i = 0; i < 3; i++) {
       box(parent, 'Side cowl cooling louver', [.014, .016, .153 - i * .016], [side * (.317 - i * .004), .512 + i * .035, -.400], rubber, 0x24516b, .006);
     }
     tube(parent, 'Floorboard edge trim', [[side * .142, .300, -.329], [side * .231, .313, -.132], [side * .233, .319, .172], [side * .207, .339, .345]], .013, brightMetal, chrome);
-    bar(parent, 'Trailing front suspension link', [side * .086, .415, .518], [side * .083, wheelY, front], .023, brightMetal, 0x8b969b);
+    bar(fork, 'Trailing front suspension link', [side * .086, .415, .518], [side * .083, wheelY, front], .023, brightMetal, 0x8b969b);
   }
   box(parent, 'Step-through scooter floorboard', [.476, .087, .758], [0, .312, .027], vehiclePaint, blue, .061);
   for (const x of [-.145, -.087, .087, .145]) box(parent, 'Raised rubber floor runner', [.019, .013, .491], [x, .362, .030], rubber, tireBlack, .005);
@@ -128,30 +133,40 @@ export function scooter(parent: T.Group) {
   for (const side of [0, 1]) {
     tube(parent, 'Bright leg-shield edge bead', Array.from({ length: 10 }, (_, i) => shield(side, i / 9)), .013, brightMetal, chrome);
   }
-  bar(parent, 'Front wheel steering fork', [0, .416, .521], [0, 1.186, .365], .041, vehiclePaint, darkBlue);
-  mudguard(parent, 'Pressed front scooter fender', wheelY, front, .283, .263, -1.26, 1.38, blue);
+  bar(fork, 'Front wheel steering fork', [0, .416, .521], [0, 1.186, .365], .041, vehiclePaint, darkBlue);
+  mudguard(fork, 'Pressed front scooter fender', wheelY, front, .283, .263, -1.26, 1.38, blue);
   ellipsoid(parent, 'Central horn cover molding', [.086, .186, .043], [0, .830, .449], vehiclePaint, blue).rotation.x = -.19;
   box(parent, 'Chrome front horn grille', [.091, .140, .025], [0, .805, .490], brightMetal, chrome, .031).rotation.x = -.19;
   for (let i = 0; i < 3; i++) box(parent, 'Recessed horn slot', [.047, .010, .012], [0, .776 + i * .026, .508 - i * .005], rubber, tireBlack, .004);
 
   ellipsoid(parent, 'Saddle base lip', [.216, .052, .363], [0, .779, -.428], rubber, tireBlack);
-  ellipsoid(parent, 'Contoured brown scooter saddle', [.214, .070, .357], [0, .817, -.432], rubber, 0x614334);
+  ellipsoid(parent, 'Contoured black scooter saddle', [.214, .070, .357], [0, .817, -.432], rubber, 0x28272a);
+  box(parent,'Luggage box support',[.37,.071,.27],[0,.786,-.74],rubber,tireBlack,.027);
+  box(parent,'Rounded rear luggage box',[.349,.182,.288],[0,.900,-.75],rubber,0x343435,.063);
   ellipsoid(parent, 'Rear lamp casting', [.088, .068, .048], [0, .625, -.855], brightMetal, chrome);
   ellipsoid(parent, 'Red scooter tail light', [.071, .049, .031], [0, .630, -.891], vehicleGlass, 0xbd2726);
-  numberPlate(parent, 'BC 52', [0, .517, -.890], true, .170);
+  vehicleLamp(parent,'Tail lamp',0,.621,-.919,.094,.037,0xbd2726,true);
+  vehicleLamp(parent,'Brake lamp',0,.645,-.920,.096,.025,0xbd2726,true);
+  numberPlate(parent, plate, [0, .517, -.890], true, .170);
 
-  tube(parent, 'Cast scooter handlebar', [[-.351, 1.162, .339], [-.224, 1.182, .348], [0, 1.192, .363], [.224, 1.182, .348], [.351, 1.162, .339]], .031, vehiclePaint, blue);
-  cylinder(parent, 'Enamel headlamp nacelle', .101, .126, .164, [0, 1.184, .391], vehiclePaint, blue, 24).rotation.x = Math.PI / 2;
-  ellipsoid(parent, 'Round headlamp bezel', [.123, .117, .035], [0, 1.187, .466], brightMetal, chrome);
-  ellipsoid(parent, 'Scooter headlamp lens', [.102, .098, .032], [0, 1.188, .490], vehicleGlass, 0xf2e4c4);
-  ellipsoid(parent, 'Speedometer bezel', [.063, .023, .050], [0, 1.289, .356], brightMetal, chrome);
-  ellipsoid(parent, 'Speedometer glass', [.050, .017, .038], [0, 1.301, .356], vehicleGlass, 0x3e4c52);
+  tube(fork, 'Cast scooter handlebar', [[-.351, 1.162, .339], [-.224, 1.182, .348], [0, 1.192, .363], [.224, 1.182, .348], [.351, 1.162, .339]], .031, vehiclePaint, blue);
+  cylinder(fork, 'Enamel headlamp nacelle', .101, .126, .164, [0, 1.184, .391], vehiclePaint, blue, 24).rotation.x = Math.PI / 2;
+  ellipsoid(fork, 'Round headlamp bezel', [.123, .117, .035], [0, 1.187, .466], brightMetal, chrome);
+  ellipsoid(fork, 'Scooter headlamp lens', [.102, .098, .032], [0, 1.188, .490], vehicleGlass, 0xf2e4c4);
+  vehicleLamp(fork,'Headlamp',0,1.188,.524,.135,.055,0xf2e4c4,true);
+  ellipsoid(fork, 'Speedometer bezel', [.063, .023, .050], [0, 1.289, .356], brightMetal, chrome);
+  ellipsoid(fork, 'Speedometer glass', [.050, .017, .038], [0, 1.301, .356], vehicleGlass, 0x3e4c52);
+  const grips = [-1, 1].map(side => fixture(fork, 'Rider hand grip', [side * .306, 1.17, .342]));
   for (const side of [-1, 1]) {
-    bar(parent, 'Rubber scooter grip', [side * .246, 1.178, .345], [side * .363, 1.160, .338], .033, rubber, tireBlack);
-    bar(parent, 'Scooter brake lever', [side * .220, 1.174, .380], [side * .352, 1.155, .421], .010, brightMetal, chrome);
-    bar(parent, 'Scooter mirror stalk', [side * .208, 1.177, .350], [side * .294, 1.421, .376], .011, brightMetal, chrome);
-    ellipsoid(parent, 'Scooter mirror housing', [.073, .052, .024], [side * .306, 1.429, .374], brightMetal, chrome);
-    ellipsoid(parent, 'Scooter mirror glass', [.061, .041, .012], [side * .306, 1.429, .351], vehicleGlass, 0x90a9b5);
+    bar(fork, 'Rubber scooter grip', [side * .246, 1.178, .345], [side * .363, 1.160, .338], .033, rubber, tireBlack);
+    bar(fork, 'Scooter brake lever', [side * .220, 1.174, .380], [side * .352, 1.155, .421], .010, brightMetal, chrome);
+    bar(fork, 'Scooter mirror stalk', [side * .208, 1.177, .350], [side * .294, 1.421, .376], .011, brightMetal, chrome);
+    ellipsoid(fork, 'Scooter mirror housing', [.073, .052, .024], [side * .306, 1.429, .374], brightMetal, chrome);
+    ellipsoid(fork, 'Scooter mirror glass', [.061, .041, .012], [side * .306, 1.429, .351], vehicleGlass, 0x90a9b5);
   }
-  tube(parent, 'Extended scooter kickstand', [[.162, .290, -.188], [.262, .128, -.236], [.361, .027, -.258], [.401, .030, -.286]], .017, brightMetal, 0x646a69);
+  const stand = fixture(parent, 'Scooter kickstand', [0, 0, 0]);
+  tube(stand, 'Extended scooter kickstand', [[.162, .290, -.188], [.262, .128, -.236], [.361, .027, -.258], [.401, .030, -.286]], .017, brightMetal, 0x646a69);
+  parent.traverse(node => { if (node instanceof T.Group) batch(node, true); });
+  parent.traverse(node => { if (node instanceof T.Mesh) node.castShadow = false; });
+  return { body: parent, steering: [steering], wheels, stand, grips };
 }

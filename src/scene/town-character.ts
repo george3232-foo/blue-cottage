@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { batch, box, cylinder, ellipsoid, type Surface } from './geometry';
+import { batch, box, contactShadow, cylinder, ellipsoid, type Surface } from './geometry';
 import { fixture } from './neighbourhood-craft';
 
 const skin = 0xb97d59;
@@ -11,8 +11,10 @@ const pack = 0x3c7976;
 const thigh = .355;
 const shin = .350;
 const ankleHeight = .115;
+const armDown = new T.Vector3(0, -1, 0);
+const gripPosition = new T.Vector3();
 
-export function createTownCharacter(material: Surface) {
+export function createTownCharacter(material: Surface, jacket = coat) {
   const root = new T.Group();
   root.name = 'Town walker';
   const body = fixture(root, 'Walker facing', [0, 0, 0]);
@@ -20,7 +22,7 @@ export function createTownCharacter(material: Surface) {
   const torso = fixture(hips, 'Raincoat and backpack', [0, .025, 0]);
 
   box(hips, 'Trouser waist', [.38, .19, .26], [0, 0, 0], material, trousers, .070);
-  box(torso, 'Mustard raincoat', [.50, .49, .31], [0, .25, 0], material, coat, .11);
+  box(torso, 'Raincoat', [.50, .49, .31], [0, .25, 0], material, jacket, .11);
   box(torso, 'Folded raincoat hem', [.46, .115, .32], [0, .043, 0], material, 0xc28737, .051);
   for (const side of [-1, 1]) {
     box(torso, 'Patch pocket', [.13, .13, .035], [side * .132, .175, .152], material, 0xc58a39, .021).rotation.z = side * .09;
@@ -52,7 +54,7 @@ export function createTownCharacter(material: Surface) {
   const arms = [-1, 1].map(side => {
     const arm = fixture(torso, 'Swinging sleeve', [side * .253, .387, .005]);
     arm.rotation.z = side * .125;
-    ellipsoid(arm, 'Rounded coat sleeve', [.082, .220, .085], [0, -.156, 0], material, coat);
+    ellipsoid(arm, 'Rounded coat sleeve', [.082, .220, .085], [0, -.156, 0], material, jacket);
     box(arm, 'Raincoat cuff', [.134, .072, .147], [0, -.319, 0], material, 0x9d6436, .029);
     ellipsoid(arm, 'Mitten-shaped hand', [.058, .073, .062], [0, -.375, .011], material, skin);
     return arm;
@@ -71,16 +73,7 @@ export function createTownCharacter(material: Surface) {
 
   body.traverse(node => { if (node instanceof T.Group) batch(node, true); });
   body.traverse(node => { if (node instanceof T.Mesh) node.castShadow = false; });
-  const shadowMaterial = new T.ShaderMaterial({
-    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
-    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-    fragmentShader: `varying vec2 vUv;
-      void main() { float r = length(vUv * 2. - 1.); gl_FragColor = vec4(.16, .13, .11, .32 * (1. - smoothstep(.13, 1., r))); }`,
-  });
-  const shade = new T.Mesh(new T.PlaneGeometry(1.25, .98), shadowMaterial);
-  shade.name = 'Soft contact shadow';
-  shade.position.y = .006;
-  shade.rotation.x = -Math.PI / 2;
+  const shade = contactShadow(1.25, .98, .006);
   root.add(shade);
 
   let phase = 0;
@@ -121,6 +114,23 @@ export function createTownCharacter(material: Surface) {
     body.visible = cameraDistance > .88;
   }
 
+  function sitOnScooter(grips: readonly T.Object3D[], saddle?: T.Vector3) {
+    root.position.set(0, saddle ? saddle.y - .86 : 0, saddle ? saddle.z + .14 : -.24);
+    shade.visible = false;
+    hips.position.y = .9;
+    torso.rotation.set(.46, 0, 0);
+    for (const [i, { upper, lower, foot }] of legs.entries()) {
+      upper.rotation.set(-1.35, 0, i === 0 ? -.12 : .12, 'ZXY');
+      lower.rotation.x = 1.34;
+      foot.rotation.x = .01;
+      const arm = arms[i];
+      grips[i].getWorldPosition(gripPosition);
+      torso.worldToLocal(gripPosition).sub(arm.position);
+      arm.scale.y = gripPosition.length() / .375;
+      arm.quaternion.setFromUnitVectors(armDown, gripPosition.normalize());
+    }
+  }
+
   pose(0, false, 0, true);
-  return { root, pose, place };
+  return { root, pose, place, sitOnScooter };
 }

@@ -59,6 +59,19 @@ h1 { font-size: 29px; line-height: 1.05; }
 .walk-guide i, .control-hint i { display: inline-block; background: #f1c39695; width: 3px; height: 3px; border-radius: 50%; vertical-align: middle; margin: 0 6px; }
 .walk-guide kbd, .walk-exit kbd { color: var(--accent); border: 1px solid #e7f3ff3d; border-radius: 3px; background: #ffffff0d; padding: 1px 3px; white-space: nowrap; }
 .walk-pad, .walk-touch-hint { display: none; }
+.exploration-ui {
+  position: absolute; top: clamp(54px, 5vw, 72px); left: clamp(12px, 3vw, 52px);
+  display: grid; gap: 5px; justify-items: start; max-width: 65%; pointer-events: none;
+}
+.exploration-ui p, .exploration-ui button {
+  padding: 7px 10px; color: #f5eadb; background: #132f3ee8; border: 1px solid #e7f3ff64;
+  border-radius: 6px; font: 650 12px/1.3 system-ui, sans-serif;
+}
+.exploration-ui button { color: var(--accent); pointer-events: auto; }
+.exploration-ui button:hover { background: #284959; }
+.exploration-ui button[aria-pressed=true] { background: #244858; }
+.exploration-ui kbd { margin-left: 5px; }
+.driving-controls { display: flex; gap: 4px; flex-wrap: wrap; }
 
 .viewer-bar { min-height: 69px; gap: 14px; border-top: 1px solid var(--line); background: #10262d; }
 .view-controls, .zoom-controls { display: flex; align-items: center; gap: 4px; }
@@ -96,14 +109,17 @@ dialog img { width: 100%; display: block; height: auto; max-height: max(210px, c
   .touch-hint { display: inline; }
   .walk-key-hint, .walk-exit kbd { display: none; }
   .walk-touch-hint { display: inline; }
+  .exploration-ui kbd { display: none; }
 }
 
 @media (any-pointer: coarse) {
-  .walk-pad { position: absolute; left: clamp(10px, 3vw, 52px); bottom: clamp(10px, 2vw, 30px); display: grid; grid-template-columns: repeat(3, 43px); gap: 4px; touch-action: none; user-select: none; }
-  .walk-pad button { height: 43px; padding: 0; font-size: 21px; line-height: 1; }
+  .walk-pad { position: absolute; left: clamp(10px, 3vw, 52px); right: clamp(10px, 3vw, 52px); bottom: clamp(10px, 2vw, 30px); display: grid; grid-template-columns: repeat(3, 43px); gap: 4px; pointer-events: none; touch-action: none; user-select: none; }
+  .walk-pad button { height: 43px; padding: 0; font-size: 21px; line-height: 1; pointer-events: auto; }
   .walk-pad button:first-child { grid-column: 2; }
   .walk-pad button:nth-child(2) { grid-column: 1; }
+  .walk-pad #brake-button { position: absolute; right: 0; bottom: 0; width: 72px; font-size: 13px; }
   .walk-guide { left: auto; right: clamp(10px, 3vw, 52px); max-width: calc(100% - 165px); }
+  .stage[data-driving=true] .walk-guide { bottom: calc(clamp(10px, 2vw, 30px) + 49px); }
   .stage[data-walking=true] .inspector { bottom: calc(clamp(10px, 2vw, 30px) + 100px); }
 }
 

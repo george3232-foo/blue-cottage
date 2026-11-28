@@ -7,6 +7,11 @@ import { point, type XYZ } from './geometry';
 import { createTownWalk, type WalkInput } from './town-walk';
 import { createWalkWorld } from './walk-world';
 import { createDepthOfField } from './depth-of-field';
+import { atChunk, chunkKey, districtName } from './city-layout';
+import { createCityCrossings } from './city-crossings';
+import { createOpenWorld } from './open-world';
+import { createTownVehicles } from './town-vehicles';
+import { footprintHitsCircle } from './vehicle-physics';
 
 function view(target: XYZ, offset: XYZ, span: [number, number]) {
   return { target: point(target), position: point(target).add(point(offset)), span };
@@ -15,7 +20,9 @@ function view(target: XYZ, offset: XYZ, span: [number, number]) {
 export type ViewPreset = keyof typeof presets;
 export type ViewMode = ViewPreset | 'custom' | 'walk';
 const orbitLabel = 'Blue Cottage neighbourhood in 3D. Arrow keys orbit; shift and arrow keys pan; plus and minus zoom.';
-const walkLabel = 'Walking around Blue Cottage. Use W A S D or the arrow keys to move, Shift to jog, and drag to look.';
+const walkLabel = 'Explore Blue Cottage. Use W A S D or arrow keys to move, Shift to jog, and F to use a door or enter a vehicle.';
+const driveLabel = 'Driving around Blue Cottage. Use W A S D or arrow keys to drive, Space to brake, and F when stopped to get out.';
+const rideLabel = 'Riding around Blue Cottage. Use W A S D or arrow keys to ride, Space to brake, and F when stopped to get off.';
 const lot = new T.Vector3(...cafeLot);
 const presets = {
   front: { target: new T.Vector3(0, 3.655, 0), position: new T.Vector3(0, 15.518, 100) },
@@ -39,6 +46,7 @@ function isNeighbourhood(preset: ViewPreset) {
 type ViewerCallbacks = {
   selection: (part?: ScenePart) => void;
   view: (mode: ViewMode, exploded: boolean) => void;
+  explore: (driving: boolean, action: string, status: string) => void;
 };
 
 function lightScene(scene: T.Scene, mobile: boolean) {
@@ -65,7 +73,7 @@ function lightScene(scene: T.Scene, mobile: boolean) {
   westLight.position.set(-5.2, 7.2, 6.6);
   scene.add(westLight);
   const direction = sun.position.clone().sub(sun.target.position).normalize();
-  return (town: boolean) => {
+  function setup(town: boolean, walking = false) {
     bounce.intensity = town ? 1.48 : 1.78;
     sun.intensity = town ? 3.60 : 4.02;
     fill.intensity = town ? .46 : .70;
@@ -74,7 +82,9 @@ function lightScene(scene: T.Scene, mobile: boolean) {
     if (town) {
       sun.target.position.set(0, 1, 8);
       sun.position.copy(sun.target.position).addScaledVector(direction, 65);
-      Object.assign(shadow.camera, { left: -59, right: 59, top: 53, bottom: -53, near: .5, far: 139 });
+      Object.assign(shadow.camera, walking
+        ? { left: -29, right: 29, top: 25, bottom: -25, near: 20, far: 106 }
+        : { left: -59, right: 59, top: 53, bottom: -53, near: .5, far: 139 });
       shadow.normalBias = .056;
     } else {
       sun.target.position.set(0, 2.6, .25);
@@ -83,7 +93,15 @@ function lightScene(scene: T.Scene, mobile: boolean) {
       shadow.normalBias = .029;
     }
     shadow.camera.updateProjectionMatrix();
-  };
+  }
+  function follow(x: number, z: number) {
+    const nextX = Math.round(x / 12) * 12, nextZ = Math.round(z / 12) * 12;
+    if (sun.target.position.x === nextX && sun.target.position.z === nextZ) return false;
+    sun.target.position.set(nextX, 1, nextZ);
+    sun.position.copy(sun.target.position).addScaledVector(direction, 65);
+    return true;
+  }
+  return { setup, follow };
 }
 
 export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: ViewerCallbacks) {
@@ -104,16 +122,34 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   host.appendChild(canvas);
 
   const scene = new T.Scene();
-  const setLighting = lightScene(scene, mobile);
+  const lighting = lightScene(scene, mobile);
   const walkWorld = createWalkWorld();
   const model = createCottage(walkWorld);
   const neighbourhood = createNeighbourhood(model.materials, walkWorld);
-  const walker = createTownWalk(walkWorld, model.materials);
-  scene.add(model.root, neighbourhood.root, walker.root);
+  const openWorld = createOpenWorld(model.materials, [neighbourhood.fountain]);
+  const crossings = createCityCrossings(model.materials, openWorld.origin, mobile);
+  const vehicles = createTownVehicles(walkWorld, neighbourhood.vehicles, chunkKey,
+    body => openWorld.blocksVehicle(body) || crossings.present.some(p => footprintHitsCircle(body, p.x, p.z, .31)),
+    model.materials.plain, mobile);
+  const traffic = vehicles.traffic;
+  traffic.onBoarding((bay, actor) => {
+    const side = bay.curb!.direction;
+    crossings.board(bay, { x: bay.x + side * actor.halfLength * .6, z: bay.z - side * actor.halfWidth },
+      () => actor.part.group.parent !== null && Math.abs(actor.state.speed) < .4 && vehicles.occupied !== actor);
+  });
+  const crossingVehicle = (x: number, y: number, z: number, r: number) => vehicles.hitsVehicle(x, y, z, r, true);
+  const walker = createTownWalk(walkWorld, model.materials, openWorld.origin);
+  walkWorld.setExtraCollision({
+    body: (x, z, radius) => openWorld.blocksBody(x, z, radius) || vehicles.hitsVehicle(x, .6, z, radius),
+    camera: (x, y, z) => openWorld.blocksCamera(x, y, z) || vehicles.hitsVehicle(x, y, z, .18),
+  });
+  vehicles.updateVisibility(false);
+  scene.add(model.root, neighbourhood.root, walker.root, openWorld.root, vehicles.root);
+  openWorld.root.add(crossings.root);
   const fog = new T.Fog(0x86bbcf, 133, 234);
   let town = true;
   model.backdrop.visible = false;
-  setLighting(town);
+  lighting.setup(town);
   scene.fog = fog;
   stage.dataset.scene = 'town';
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.5));
@@ -148,10 +184,14 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   let depthOfField = true;
   const openDoors = new Set<DoorId>();
   const doors = Object.entries(model.doors) as [DoorId, T.Group][];
-  const updateDoorBounds = doors.map(([, door]) => walkWorld.trackDoor(door));
+  const updateDoorBounds = doors.map(([, door]) => walkWorld.trackDoor(door, model.root.position));
   let mode: ViewMode = 'town';
   let lastPreset: ViewPreset = 'town';
   let spread = 0;
+  let explorationNotice = '';
+  let noticeUntil = 0;
+  let lastHud = '';
+  let returningToWalk = false;
   let flight: { from: T.Spherical; to: T.Spherical; target: T.Vector3; origin: T.Vector3; zoom: number; endZoom: number; start: number } | undefined;
   let held = false;
   let pointerOrigin: { x: number; y: number; id: number } | undefined;
@@ -227,8 +267,8 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
 
   function paint() {
     if (mode === 'walk') {
-      fog.near = 36;
-      fog.far = 141;
+      fog.near = 45;
+      fog.far = 122;
     } else if (town) {
       // Orthographic views use different orbit radii; offset the fog so district views keep the same color.
       const radius = camera.position.distanceTo(controls.target);
@@ -267,10 +307,11 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     if (nextTown === town) return;
     town = nextTown;
     neighbourhood.root.visible = town;
+    vehicles.root.visible = town;
     model.backdrop.visible = !town;
     scene.fog = town ? fog : null;
     stage.dataset.scene = town ? 'town' : 'reference';
-    setLighting(town);
+    lighting.setup(town);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, town ? (mobile ? 1.25 : 1.5) : (mobile ? 1.6 : 1.8)));
     renderer.shadowMap.needsUpdate = true;
   }
@@ -294,6 +335,14 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     if (mode === 'walk') {
       clearWalkInput();
       walker.root.visible = false;
+      model.root.visible = true;
+      model.root.position.setScalar(0);
+      neighbourhood.root.position.setScalar(0);
+      neighbourhood.root.visible = town;
+      openWorld.root.visible = false;
+      vehicles.updateVisibility(false);
+      lighting.setup(town);
+      renderer.shadowMap.needsUpdate = true;
       controls.enabled = true;
       canvas.setAttribute('aria-label', orbitLabel);
       callbacks.selection();
@@ -320,18 +369,23 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       return;
     }
     showTown(true);
+    lighting.setup(true, true);
     clearFocus();
     flight = undefined;
     exploded = false;
     if (spread) setSpread(0);
     controls.enabled = false;
     mode = 'walk';
-    walker.root.visible = true;
+    vehicles.unlockSound();
+    openWorld.root.visible = true;
+    walker.root.visible = !vehicles.occupied;
+    returningToWalk = true;
     needsRender = true;
     pointerOrigin = undefined;
     canvas.classList.remove('can-select');
-    canvas.setAttribute('aria-label', walkLabel);
+    canvas.setAttribute('aria-label', vehicles.occupied?.rideable ? rideLabel : vehicles.occupied ? driveLabel : walkLabel);
     callbacks.selection();
+    lastHud = '';
     publish();
     canvas.focus({ preventScroll: true });
   }
@@ -339,13 +393,21 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   const orbitOffset = new T.Vector3();
   const pickRay = new T.Raycaster();
   const pointer = new T.Vector2();
+  const pickBounds = new T.Box3();
   const roots = model.parts.map(part => part.group);
 
   function hit(x: number, y: number) {
     const rect = canvas.getBoundingClientRect();
     pointer.set((x - rect.left) / rect.width * 2 - 1, -(y - rect.top) / rect.height * 2 + 1);
     pickRay.setFromCamera(pointer, activeCamera());
-    const candidates = town ? roots.concat(neighbourhood.parts.filter(part => pickRay.ray.intersectsBox(neighbourhood.bounds.get(part.group)!)).map(part => part.group)) : roots;
+    const candidates = model.root.visible ? [...roots] : [];
+    if (neighbourhood.root.visible) {
+      for (const part of neighbourhood.parts) {
+        pickBounds.copy(neighbourhood.bounds.get(part.group)!).translate(neighbourhood.root.position);
+        if (pickRay.ray.intersectsBox(pickBounds)) candidates.push(part.group);
+      }
+    }
+    if (town) candidates.push(...vehicles.groups);
     for (const { object } of pickRay.intersectObjects(candidates, true)) {
       let node: T.Object3D | null = object;
       while (node?.visible) {
@@ -425,6 +487,87 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     needsRender = true;
   }
 
+  function workOutside() {
+    const { x, z } = vehicles.occupied?.state ?? walker.position;
+    const changed = openWorld.stepStreaming(x, z);
+    const update = openWorld.takeVehicles();
+    const { origin } = openWorld;
+    if (update) vehicles.syncChunks(update);
+    if (update || returningToWalk) {
+      vehicles.updateVisibility(true, origin.x, origin.z);
+    }
+    const nearHub = Math.abs(x) < 175 && Math.abs(z) < 156;
+    if (model.root.visible !== nearHub || changed || returningToWalk) {
+      model.root.visible = neighbourhood.root.visible = nearHub;
+      model.root.position.set(-origin.x, 0, -origin.z);
+      neighbourhood.root.position.copy(model.root.position);
+      renderer.shadowMap.needsUpdate = needsRender = true;
+    }
+    returningToWalk = false;
+  }
+
+  function showExplorationStatus(now: number) {
+    const { x, z } = walker.position;
+    const occupied = vehicles.occupied;
+    const nearby = occupied ? undefined : vehicles.nearest(x, z, 3.65);
+    const place = occupied || nearby ? undefined : openWorld.closestPlace(x, z);
+    const action = occupied ? (occupied.rideable ? (occupied.spec.style === 'scooter' ? 'Get off scooter' : 'Dismount') : 'Exit vehicle')
+      : nearby ? `${nearby.rideable ? 'Ride' : 'Enter'} ${nearby.part.label}`
+      : place?.door ? `${place.open ? 'Close' : 'Open'} ${place.label}`
+        : place?.water ? (place.open ? 'Stop fountain' : 'Start fountain') : '';
+    const { col, row } = atChunk(x, z);
+    let status = col === 0 && row === 0 ? 'Fountain Square'
+      : `${districtName(col, row)} · ${col >= 0 ? 'E' : 'W'}${Math.abs(col)} ${row >= 0 ? 'S' : 'N'}${Math.abs(row)}`;
+    if (occupied) {
+      const speed = occupied.state.speed;
+      const vehicleLabel = speed < -.2 ? (occupied.rideable ? 'Backing up' : 'Reverse') : occupied.part.label;
+      const damage = Math.round(Math.max(occupied.damage.front, occupied.damage.rear)*100);
+      status = `${Math.round(Math.abs(speed) * 3.6)} km/h · ${vehicleLabel}${damage ? ` · ${damage}% damage` : ''}`;
+    }
+    if (now < noticeUntil) status = explorationNotice;
+    const key = `${Boolean(occupied)}|${action}|${status}`;
+    if (key === lastHud) return;
+    lastHud = key;
+    callbacks.explore(Boolean(occupied), action, status);
+  }
+
+  function interact() {
+    if (mode !== 'walk') return;
+    explorationNotice = '';
+    const { x, z } = walker.position;
+    const occupied = vehicles.occupied;
+    if (occupied) {
+      const exit = vehicles.exit();
+      if (exit) {
+        walker.leaveVehicle(exit);
+        walker.clearInput();
+        walker.root.visible = true;
+        canvas.setAttribute('aria-label', walkLabel);
+      } else {
+        const leaving = occupied.rideable ? 'getting off' : 'getting out';
+        explorationNotice = Math.abs(occupied.state.speed) > .8 ? `Brake before ${leaving}` : 'No room to exit here';
+      }
+    } else {
+      const nearby = vehicles.nearest(x, z, 3.65);
+      const place = nearby ? undefined : openWorld.closestPlace(x, z);
+      if (nearby) {
+        vehicles.enter(nearby);
+        walker.clearInput();
+        walker.root.visible = false;
+        canvas.setAttribute('aria-label', nearby.rideable ? rideLabel : driveLabel);
+      } else if (place) {
+        explorationNotice = openWorld.interact(place, x, z);
+        renderer.shadowMap.needsUpdate = true;
+      } else {
+        explorationNotice = 'Move closer to a vehicle, shop door, or fountain';
+      }
+    }
+    noticeUntil = explorationNotice ? performance.now() + 1800 : 0;
+    callbacks.selection();
+    needsRender = true;
+    canvas.focus({ preventScroll: true });
+  }
+
   canvas.addEventListener('keydown', event => {
     if (mode === 'walk') return;
     const directions: Record<string, [number, number]> = { ArrowLeft: [.13, 0], ArrowRight: [-.13, 0], ArrowUp: [0, -.11], ArrowDown: [0, .11] };
@@ -465,7 +608,10 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   const spherical = new T.Spherical();
   let previous = performance.now();
   let previousMotion = 0;
+  let averageFrame = 1/60;
+  let trafficQuality = 1;
   const positionOnScreen = new T.Vector3();
+  const travelDirection = new T.Vector3();
   renderer.setAnimationLoop(now => {
     const elapsed = Math.max(0, (now - previous) / 1000);
     const delta = Math.min(.05, elapsed);
@@ -495,11 +641,25 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       renderer.shadowMap.needsUpdate = needsRender = true;
     }
     const walking = mode === 'walk';
-    if (walking && walker.update(Math.min(.10, elapsed), reducedMotion.matches)) needsRender = true;
-    if (town && !reducedMotion.matches && (walking || (!held && !flight && horizontal / camera.zoom < 63)) && now - previousMotion > 48) {
+    if (walking) {
+      workOutside();
+      const { x, z } = walker.position;
+      averageFrame = T.MathUtils.damp(averageFrame, Math.min(elapsed,.12), .56, delta);
+      trafficQuality = T.MathUtils.damp(trafficQuality, T.MathUtils.clamp(.032/averageFrame,.63,1), .65, delta);
+      walker.camera.getWorldDirection(travelDirection);
+      if (vehicles.update(delta, x, z, walker.driveInput(), reducedMotion.matches, travelDirection, trafficQuality)) needsRender = true;
+      const occupied = vehicles.occupied;
+      if (walker.update(delta, reducedMotion.matches, occupied?.state, occupied?.model.length)) needsRender = true;
+      if (crossings.update(traffic.nodes, x, z, traffic.time, delta, reducedMotion.matches, traffic.junctionFree, crossingVehicle)) needsRender = true;
+      traffic.setCrossings(crossings.present);
+      if (lighting.follow(walker.position.x - openWorld.origin.x, walker.position.z - openWorld.origin.z)) renderer.shadowMap.needsUpdate = needsRender = true;
+      showExplorationStatus(now);
+      if (openWorld.updateActivities(x, z, now / 1000, delta, reducedMotion.matches)) needsRender = true;
+    }
+    if (neighbourhood.root.visible && !reducedMotion.matches && (walking || (!held && !flight && horizontal / camera.zoom < 63)) && now - previousMotion > 48) {
       previousMotion = now;
       for (const motion of neighbourhood.motions) {
-        const p = positionOnScreen.copy(motion.at).project(activeCamera());
+        const p = positionOnScreen.copy(motion.at).add(neighbourhood.root.position).project(activeCamera());
         if (Math.abs(p.x) > 1.16 || Math.abs(p.y) > 1.16 || Math.abs(p.z) > 1) continue;
         motion.update(now / 1000);
         needsRender = true;
@@ -513,6 +673,11 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     setView: goTo,
     zoom,
     toggleWalk,
+    interact,
+    toggleSpeedCamera: walker.toggleSpeedCamera,
+    toggleSound: vehicles.toggleSound,
+    toggleLights: vehicles.toggleLights,
+    horn: vehicles.horn,
     setWalkInput(source: string, input?: WalkInput) {
       if (mode === 'walk') walker.setInput(source, input);
     },

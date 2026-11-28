@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { townGround } from './neighbourhood-streets';
+import type { Footprint } from './vehicle-physics';
 
 const maxStep = .25;
 const cellSize = 3;
@@ -80,6 +81,10 @@ function overlapsCircle(polygon: T.Vector3[], count: number, x: number, z: numbe
 export function createWalkWorld() {
   const cells = new Map<string, Surface[]>();
   const doors: Surface[] = [];
+  let extra: {
+    body: (x: number, z: number, radius: number) => boolean;
+    camera: (x: number, y: number, z: number) => boolean;
+  } | undefined;
   const key = (x: number, z: number) => `${x},${z}`;
   const at = (x: number, z: number) => cells.get(key(Math.floor(x / cellSize), Math.floor(z / cellSize))) ?? [];
   const triangle = new T.Triangle();
@@ -93,6 +98,9 @@ export function createWalkWorld() {
   const cameraPoint = new T.Vector3();
   const polygon = Array.from({ length: 5 }, () => new T.Vector3());
   const clipped = Array.from({ length: 5 }, () => new T.Vector3());
+  const vehicleBox = new T.Box3();
+  const vehicleTriangle = new T.Triangle();
+  const carCandidates = new Set<Surface>();
 
   // The cell and mesh bounds filter candidates; only nearby meshes need world-space triangles.
   function someTriangle(surface: Surface, test: () => boolean) {
@@ -133,7 +141,7 @@ export function createWalkWorld() {
     }, omit);
   }
 
-  function trackDoor(door: T.Group) {
+  function trackDoor(door: T.Group, sceneOffset: T.Vector3) {
     const entries: { mesh: T.Mesh; surface: Surface }[] = [];
     visitMeshes(door, mesh => {
       const surface = makeSurface(mesh, false);
@@ -141,11 +149,15 @@ export function createWalkWorld() {
       doors.push(surface);
       entries.push({ mesh, surface });
     });
+    const logical = new T.Matrix4();
+    const restoreOrigin = new T.Matrix4();
     return () => {
       door.updateWorldMatrix(true, true);
+      restoreOrigin.makeTranslation(-sceneOffset.x, -sceneOffset.y, -sceneOffset.z);
       for (const { mesh, surface } of entries) {
-        if (surface.matrix.equals(mesh.matrixWorld)) continue;
-        surface.matrix.copy(mesh.matrixWorld);
+        logical.multiplyMatrices(restoreOrigin, mesh.matrixWorld);
+        if (surface.matrix.equals(logical)) continue;
+        surface.matrix.copy(logical);
         surface.bounds.copy(surface.localBounds).applyMatrix4(surface.matrix);
         surface.worldPositions = undefined;
       }
@@ -182,6 +194,7 @@ export function createWalkWorld() {
   }
 
   function blocksBody(x: number, floor: number, z: number, radius: number) {
+    if (extra?.body(x, z, radius)) return true;
     const top = floor + 1.62;
     function blocks(surface: Surface) {
       // Reachable steps may overlap the player's feet as they approach the riser.
@@ -204,6 +217,7 @@ export function createWalkWorld() {
   }
 
   function blocksCamera(x: number, y: number, z: number) {
+    if (extra?.camera(x, y, z)) return true;
     const radius = .18;
     cameraPoint.set(x, y, z);
     function blocks(surface: Surface) {
@@ -213,7 +227,39 @@ export function createWalkWorld() {
     return doors.some(blocks) || at(x, z).some(blocks);
   }
 
-  return { add, trackDoor, ground, blocksBody, blocksCamera };
+  function blocksVehicle(body: Footprint) {
+    const { x, z, yaw, halfWidth, halfLength } = body;
+    const cos = Math.cos(yaw), sin = Math.sin(yaw);
+    const extentX = halfWidth * Math.abs(cos) + halfLength * Math.abs(sin);
+    const extentZ = halfWidth * Math.abs(sin) + halfLength * Math.abs(cos);
+    vehicleBox.min.set(-halfWidth, townGround + .215, -halfLength);
+    vehicleBox.max.set(halfWidth, townGround + 1.48, halfLength);
+    carCandidates.clear();
+    for (let col = Math.floor((x - extentX) / cellSize); col <= Math.floor((x + extentX) / cellSize); col++) {
+      for (let row = Math.floor((z - extentZ) / cellSize); row <= Math.floor((z + extentZ) / cellSize); row++) {
+        for (const surface of cells.get(key(col, row)) ?? []) carCandidates.add(surface);
+      }
+    }
+    for (const door of doors) carCandidates.add(door);
+    for (const surface of carCandidates) {
+      const { min, max } = surface.bounds;
+      if (max.y <= vehicleBox.min.y || min.y >= vehicleBox.max.y || max.x < x - extentX || min.x > x + extentX || max.z < z - extentZ || min.z > z + extentZ) continue;
+      if (someTriangle(surface, () => {
+        for (const axis of ['a', 'b', 'c'] as const) {
+          const vertex = triangle[axis];
+          const dx = vertex.x - x, dz = vertex.z - z;
+          vehicleTriangle[axis].set(dx * cos - dz * sin, vertex.y, dx * sin + dz * cos);
+        }
+        return vehicleBox.intersectsTriangle(vehicleTriangle);
+      })) return true;
+    }
+    return false;
+  }
+
+  return {
+    add, trackDoor, ground, blocksBody, blocksCamera, blocksVehicle,
+    setExtraCollision(collision: typeof extra) { extra = collision; },
+  };
 }
 
 export type WalkWorld = ReturnType<typeof createWalkWorld>;

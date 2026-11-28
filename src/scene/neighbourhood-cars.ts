@@ -1,9 +1,10 @@
 import * as T from 'three';
-import { box, ellipsoid, mesh, surfacePatch, type XYZ } from './geometry';
+import { batch, box, ellipsoid, mesh, surfacePatch, type XYZ } from './geometry';
 import { bar, fixture } from './neighbourhood-craft';
-import { brightMetal, chrome, numberPlate, roadWheel, rubber, tireBlack, vehicleGlass, vehiclePaint } from './vehicle-parts';
+import { vehicleMark } from './vehicle-liveries';
+import { brightMetal, chrome, numberPlate, roadWheel, rubber, tireBlack, vehicleGlass, vehicleLamp, vehiclePaint } from './vehicle-parts';
 
-export type CarStyle = 'runabout' | 'hatchback' | 'wagon' | 'delivery';
+export type CarStyle = 'runabout' | 'towncar' | 'hatchback' | 'wagon' | 'delivery' | 'service';
 
 type BodyStation = [z: number, halfWidth: number, sill: number, shoulder: number, crown: number];
 type CabinSection = { y: number; width: number; front: number; rear: number; corner: number };
@@ -21,14 +22,27 @@ cabinGlass.clearcoat = .16;
 cabinGlass.roughness = .43;
 cabinGlass.specularIntensity = .34;
 
-function bodyProfile(rear: number, rearAxle: number, long: boolean): Profile {
+const cabinProfiles: Record<CarStyle, { baseFront: number; front: number; rearSlope: number; width: number; height: number; radius: number }> = {
+  runabout: { baseFront:.66,front:.272,rearSlope:.395,width:.541,height:1.197,radius:.158 },
+  towncar:  { baseFront:.79,front:.451,rearSlope:.152,width:.613,height:1.493,radius:.103 },
+  hatchback:{ baseFront:.80,front:.320,rearSlope:.337,width:.547,height:1.379,radius:.173 },
+  wagon:    { baseFront:.63,front:.325,rearSlope:.179,width:.594,height:1.416,radius:.107 },
+  delivery: { baseFront:.83,front:.503,rearSlope:.079,width:.621,height:1.587,radius:.102 },
+  service:  { baseFront:.70,front:.382,rearSlope:.108,width:.608,height:1.442,radius:.108 },
+};
+
+function bodyProfile(rear: number, rearAxle: number, style: CarStyle): Profile {
+  const long = rear < -1.8;
+  const bluff = style === 'towncar' || long;
+  const ovalNose = style === 'hatchback' || style === 'runabout';
   const stations: BodyStation[] = [
     [rear, .627, .414, .730, .807], [rear + .09, .741, .326, .801, .864],
     [rearAxle, .807, .286, .825, long ? .912 : .898],
     [-.63, .791, .282, .804, .903], [.27, .785, .282, .814, .922],
     [.66, .787, .289, .813, .927], [frontAxle, .812, .292, .781, .884],
-    [1.28, .791, .310, .740, .801], [1.47, .732, .348, .670, .732],
-    [front, .616, .422, .626, .684],
+    [1.28,.791,.310,bluff ? .778 : .740,bluff ? .834 : .801],
+    [1.47,bluff ? .768 : .710,.348,bluff ? .737 : .670,bluff ? .781 : .732],
+    [front,bluff ? .681 : .592,.422,bluff ? .712 : .608,bluff ? .753 : ovalNose ? .670 : .684],
   ];
   const curve = new T.CubicInterpolant(
     Float32Array.from(stations, station => station[0]),
@@ -47,7 +61,8 @@ function bodyProfile(rear: number, rearAxle: number, long: boolean): Profile {
       [width * .855, lerp(shoulder, crown, .71), z],
       [width * .52, crown - .010, z],
     ];
-    return [...half, [0, crown, z], ...half.slice().reverse().map(([x, y, z]): XYZ => [-x, y, z]), [0, bottom + .013, z]];
+    const cockpit = style === 'runabout' ? T.MathUtils.smoothstep(z,-1.03,-.87)*(1-T.MathUtils.smoothstep(z,.48,.64)) : 0;
+    return [...half, [0,crown-.341*cockpit,z], ...half.slice().reverse().map(([x,y,pz]): XYZ => [-x,y,pz]), [0,bottom+.013,z]];
   };
 }
 
@@ -99,6 +114,38 @@ function cabinOutline(section: CabinSection, face: number, u: number): XYZ {
 }
 
 function cabin(parent: T.Group, lower: CabinSection, upper: CabinSection, color: number, style: CarStyle) {
+  function facePoint(face: number, u: number, v: number): XYZ {
+    const [ax, ay, az] = cabinOutline(lower, face, u);
+    const [bx, by, bz] = cabinOutline(upper, face, u);
+    return [lerp(ax, bx, v), lerp(ay, by, v), lerp(az, bz, v)];
+  }
+
+  if (style === 'runabout') {
+    const glass = cabinGlass.clone();
+    glass.transparent = true;
+    glass.opacity = .32;
+    glass.depthWrite = false;
+    glass.vertexColors = false;
+    glass.color.setHex(0x536f78);
+    mesh(parent,'Open-top runabout windshield',surfacePatch(16,8,(u,v) => facePoint(0,u,v)),glass);
+    for (const u of [0,1]) bar(parent,'Dark windshield pillar',facePoint(0,u,0),facePoint(0,u,1),.023,rubber,fasciaBlack);
+    for (let n=0;n<6;n++)
+      bar(parent,'Windshield top frame',facePoint(0,n/6,1),facePoint(0,(n+1)/6,1),.017,rubber,fasciaBlack);
+    box(parent,'Dark runabout cabin floor',[.710,.075,1.24],[0,.674,-.140],rubber,0x333035,.045);
+    box(parent,'Runabout dashboard',[.921,.132,.291],[0,.884,.444],rubber,fasciaBlack,.037);
+    const steering = fixture(parent,'Interior steering wheel',[-.259,.932,.268]);
+    const steeringRing = new T.TorusGeometry(.121,.017,7,22).rotateX(-.21);
+    mesh(steering,'Runabout steering rim',steeringRing,rubber,[0,0,0],tireBlack);
+    box(steering,'Runabout steering hub',[.081,.059,.027],[0,0,0],rubber,fasciaBlack,.017);
+    for (const side of [-1,1]) {
+      const x = side*.258;
+      box(parent,'Leather runabout cushion',[.329,.095,.387],[x,.736,-.230],rubber,0x402d25,.041);
+      box(parent,'Runabout seat back',[.327,.279,.141],[x,.858,-.413],rubber,0x3e2d27,.045).rotation.x = -.12;
+      ellipsoid(parent,'Padded runabout headrest',[.102,.083,.066],[x,1.077,-.455],rubber,0x3e2d27);
+    }
+    return;
+  }
+
   const middle = (upper.front + upper.rear) / 2;
   const roof = surfacePatch(64, 8, (u, v) => {
     const edge = u * 8, face = Math.min(7, Math.floor(edge));
@@ -107,18 +154,12 @@ function cabin(parent: T.Group, lower: CabinSection, upper: CabinSection, color:
   });
   mesh(parent, 'Crowned pressed steel roof', roof, vehiclePaint, [0, 0, 0], color);
 
-  function facePoint(face: number, u: number, v: number): XYZ {
-    const [ax, ay, az] = cabinOutline(lower, face, u);
-    const [bx, by, bz] = cabinOutline(upper, face, u);
-    return [lerp(ax, bx, v), lerp(ay, by, v), lerp(az, bz, v)];
-  }
-
   for (let face = 0; face < 8; face++) {
     function panel(name: string, material: T.MeshStandardMaterial, tint: number, left: number, right: number, floor = 0, ceiling = 1) {
       const geometry = surfacePatch(8, 1, (u, v) => facePoint(face, lerp(left, right, u), lerp(floor, ceiling, v)));
       mesh(parent, name, geometry, material, [0, 0, 0], tint);
     }
-    if (face % 2 || (face === 4 && style === 'delivery')) {
+    if (face % 2 || face === 4 && (style === 'delivery' || style === 'service')) {
       panel('Painted cabin pillar or back panel', vehiclePaint, color, 0, 1);
       continue;
     }
@@ -127,7 +168,7 @@ function cabin(parent: T.Group, lower: CabinSection, upper: CabinSection, color:
     const windows = side ? [[.026, .475], [.527, .974]] : [[.021, .979]];
     let end = 0;
     for (const [left, right] of windows) {
-      const covered = style === 'delivery' && (face === 2 && left > .5 || face === 6 && right < .5);
+      const covered = (style === 'delivery' || style === 'service') && (face === 2 && left > .5 || face === 6 && right < .5);
       const gasket = covered ? vehiclePaint : rubber;
       const border = covered ? color : fasciaBlack;
       const glass = covered ? vehiclePaint : cabinGlass;
@@ -144,6 +185,18 @@ function cabin(parent: T.Group, lower: CabinSection, upper: CabinSection, color:
       end = right;
     }
     panel('Painted window pillar', vehiclePaint, color, end, 1);
+  }
+
+  if (style === 'delivery' || style === 'service') {
+    const material = vehicleMark(style === 'delivery' ? 'parcel' : 'tools');
+    for (const side of [-1, 1]) {
+      const face = side > 0 ? 2 : 6;
+      const stamp = surfacePatch(14, 6, (u, v) => {
+        const [x, y, z] = facePoint(face, (side > 0 ? .53 : .02) + u * .45, .18 + v * .63);
+        return [x + side * .005, y, z];
+      });
+      mesh(parent, 'Cargo panel badge', stamp, material);
+    }
   }
 
   for (const u of [.22, .58]) {
@@ -195,48 +248,87 @@ function sideFittings(parent: T.Group, section: Profile, side: number, color: nu
 
 function endFittings(parent: T.Group, rear: number, color: number, plate: string, style: CarStyle) {
   const round = style === 'runabout' || style === 'hatchback';
+  const lensWide = style === 'hatchback' ? .152 : style === 'runabout' ? .159 : .142;
+  const noseHeight = style === 'runabout' ? .690 : style === 'hatchback' ? .687 : .744;
+  const tailHeight = style === 'delivery' || style === 'towncar' ? .741 : .692;
   for (const side of [-1, 1]) {
-    const lamp = fixture(parent, 'Headlamp assembly', [side * .52, .680, 1.479], side * .36);
-    lamp.rotation.x = -.45;
-    ellipsoid(lamp, 'Chromed headlamp bezel', [round ? .133 : .148, .099, .051], [0, 0, 0], brightMetal, chrome);
-    ellipsoid(lamp, 'Silver reflector behind clear lens', [round ? .112 : .127, .083, .032], [0, 0, .038], vehicleGlass, 0xd9e7e9);
+    const lamp = fixture(parent,'Headlamp assembly',[side*.525,noseHeight,round ? 1.493 : 1.540],side*(round ? .42 : .25));
+    lamp.rotation.x = round ? -.51 : -.12;
+    const rise = round ? .061 : .073;
+    if (round) {
+      ellipsoid(lamp,'Swept chromed headlamp bezel',[lensWide,rise,.029],[0,0,0],brightMetal,0xa9b4b7);
+      ellipsoid(lamp,'Silver reflector behind clear lens',[lensWide*.88,rise*.77,.024],[0,.003,.016],vehicleGlass,0xcddce0);
+    } else {
+      box(lamp,'Rectangular headlight gasket',[lensWide*2,rise*2,.053],[0,0,0],rubber,fasciaBlack,.036);
+      box(lamp,'Glass rectangular headlight lens',[lensWide*1.83,rise*1.68,.035],[0,0,.028],vehicleGlass,0xd1d9dc,.028);
+    }
+    for (const cell of [-1,1]) ellipsoid(lamp,'Moulded lens reflector cell',[.042,.032,.010],[cell*.047,.003,.042],
+      brightMetal,cell === side ? 0xbcb59c : 0x89989e);
+    vehicleLamp(lamp,'Headlamp',0,0,.052,.172,.051,0xd9e7e9,true);
+    const indicator = side < 0 ? 'Left indicator' : 'Right indicator';
+    vehicleLamp(lamp,indicator,side*.088,-.034,.047,.047,.023,0xe9a341,true);
 
-    const tail = fixture(parent, 'Rear combination lamp', [side * .571, .687, rear + .017], Math.PI - side * .23);
+    const tail = fixture(parent,'Rear combination lamp',[side*.574,tailHeight,rear+.011],Math.PI-side*.23);
     box(tail, 'Dark tail lamp gasket', [.176, .208, .063], [0, 0, 0], rubber, fasciaBlack, .035);
     box(tail, 'Red tail and brake light', [.153, .129, .065], [0, .034, .021], vehicleGlass, 0xaa2429, .025);
-    box(tail, 'Amber turn and reverse light', [.152, .053, .066], [0, -.057, .019], vehicleGlass, 0xeb9a33, .019);
+    box(tail, 'Amber turn reflector', [.078, .053, .066], [side*.037, -.057, .019], vehicleGlass, 0xde9a3a, .019);
+    box(tail, 'Clear reverse reflector', [.071, .053, .066], [-side*.036, -.057, .020], vehicleGlass, 0xc9cbbe, .019);
+    vehicleLamp(tail,'Tail lamp',0,.025,.059,.105,.054,0xaa2429,true);
+    vehicleLamp(tail,'Brake lamp',0,.060,.061,.115,.037,0xaa2429,true);
+    vehicleLamp(tail,'Reverse lamp',-side*.036,-.056,.058,.053,.025,0xfff0d2,true);
+    vehicleLamp(tail,indicator,side*.037,-.056,.058,.056,.025,0xe9a341,true);
   }
   for (const z of [rear, front]) {
     const sign = Math.sign(z);
-    box(parent, 'Wraparound color-matched bumper', [1.22, .124, .155], [0, .426, z - sign * .054], vehiclePaint, color, .052);
-    box(parent, 'Inset black bumper rubbing strip', [1.13, .042, .065], [0, .446, z + sign * .007], rubber, fasciaBlack, .019);
-    for (const side of [-1, 1]) box(parent, 'Bumper position marker', [.102, .038, .023], [side * .491, .443, z + sign * .038], vehicleGlass, sign > 0 ? 0xe6a145 : 0x94292e, .012);
+    const bumper = fixture(parent, sign > 0 ? 'Front bumper mount' : 'Rear bumper mount', [0,.426,z-sign*.054]);
+    box(bumper, 'Wraparound color-matched bumper', [1.22, .124, .155], [0, 0, 0], vehiclePaint, color, .052);
+    box(bumper, 'Inset black bumper rubbing strip', [1.13, .042, .065], [0, .020, sign * .061], rubber, fasciaBlack, .019);
+    for (const side of [-1, 1]) box(bumper, 'Bumper position marker', [.102, .038, .023], [side * .491, .017, sign * .092], vehicleGlass, sign > 0 ? 0xe6a145 : 0x94292e, .012);
   }
-  box(parent, 'Polished grille surround', [round ? .522 : .598, .130, .061], [0, .584, front + .003], brightMetal, chrome, .032);
-  box(parent, 'Recessed radiator opening', [round ? .481 : .553, .098, .035], [0, .582, front + .027], rubber, 0x25282c, .023);
-  for (let i = 0; i < 3; i++) box(parent, 'Grille horizontal slat', [.449, .010, .016], [0, .554 + i * .029, front + .047], brightMetal, 0x9da5a6, .004);
+  const grilleWidth = style === 'runabout' ? .420 : style === 'hatchback' ? .535 : style === 'towncar' ? .489 : .655;
+  const grilleY = round ? .584 : .625;
+  box(parent,'Polished grille surround',[grilleWidth,.130,.046],[0,grilleY,front+.003],brightMetal,chrome,.026);
+  box(parent,'Recessed radiator opening',[grilleWidth*.93,.098,.030],[0,grilleY,front+.024],rubber,0x25282c,.023);
+  for (let i=0;i<3;i++)
+    box(parent,'Grille horizontal slat',[grilleWidth*.87,.010,.016],[0,grilleY+(i-1)*.028,front+.045],brightMetal,0x9da5a6,.004);
   ellipsoid(parent, 'Small bonnet emblem', [.038, .024, .009], [0, .648, front + .005], brightMetal, chrome);
   box(parent, 'Tailgate release handle', [.172, .037, .031], [0, .686, rear - .016], brightMetal, chrome, .011);
   numberPlate(parent, plate, [0, .443, front + .045]);
   numberPlate(parent, plate, [0, .569, rear - .018], true);
 }
 
+export function carDimensions(style: CarStyle) {
+  const long = style === 'wagon' || style === 'delivery' || style === 'service';
+  return { rear: long ? -1.91 : style === 'runabout' ? -1.53 : -1.60, rearAxle: long ? -1.17 : -.949, front, frontAxle, tireRadius };
+}
+
 export function car(parent: T.Group, color: number, style: CarStyle, plate: string) {
-  const long = style === 'wagon' || style === 'delivery';
-  const round = style === 'runabout';
-  const rear = long ? -1.91 : round ? -1.53 : -1.60;
-  const rearAxle = long ? -1.17 : -.949;
-  const lower: CabinSection = { y: .853, width: .672, front: round ? .70 : .67, rear: rear + (long ? .16 : .175), corner: .125 };
-  const upper: CabinSection = { y: long ? 1.407 : round ? 1.369 : 1.393, width: round ? .555 : .578, front: round ? .229 : .300, rear: lower.rear + (round ? .365 : long ? .149 : .258), corner: .147 };
-  const section = bodyProfile(rear, rearAxle, long);
-  skin(parent, section, rear, color);
-  cabin(parent, lower, upper, color, style);
-  box(parent, 'Dark steel undertray', [1.06, .142, front - rear - .31], [0, .296, (front + rear) / 2], rubber, fasciaBlack, .051);
+  const { rear, rearAxle } = carDimensions(style);
+  const long = rear < -1.8;
+  const body = fixture(parent, 'Sprung body', [0, 0, 0]);
+  const profile = cabinProfiles[style];
+  const lower: CabinSection = { y:.853,width:.672,front:profile.baseFront,rear:rear+(long ? .16 : .175),corner:.125 };
+  const upper: CabinSection = { y:profile.height,width:profile.width,front:profile.front,rear:lower.rear+profile.rearSlope,corner:profile.radius };
+  const section = bodyProfile(rear,rearAxle,style);
+  skin(body, section, rear, color);
+  cabin(body, lower, upper, color, style);
+  if (style === 'service') {
+    box(body,'Service roof pod',[.65,.158,.67],[0,upper.y+.11,-.16],vehiclePaint,color,.072);
+    box(body,'Inset service pod marker',[.207,.026,.072],[0,upper.y+.14,.142],vehicleGlass,0xd5ac6d,.012);
+  }
+  if (style === 'wagon') for (const side of [-1,1])
+    bar(body,'Low black roof rail',[side*upper.width*.86,upper.y+.070,upper.front-.17],
+      [side*upper.width*.86,upper.y+.070,upper.rear+.18],.018,rubber,fasciaBlack);
+  box(body, 'Dark steel undertray', [1.06, .142, front - rear - .31], [0, .296, (front + rear) / 2], rubber, fasciaBlack, .051);
   for (const side of [-1, 1]) {
-    sideFittings(parent, section, side, color, long);
+    sideFittings(body, section, side, color, long);
     for (const z of [rearAxle, frontAxle]) {
-      roadWheel(parent, [side * .662, tireRadius, z], tireRadius, .194, [side], long ? 6 : 5);
+      const steering = fixture(parent, z === frontAxle ? 'Steering knuckle' : 'Rear axle hub', [side * .662, tireRadius, z]);
+      const wheel = fixture(steering, 'Spinning wheel', [0, 0, 0]);
+      roadWheel(wheel, [0, 0, 0], tireRadius, .194, [side], long ? 6 : 5);
     }
   }
-  endFittings(parent, rear, color, plate, style);
+  endFittings(body, rear, color, plate, style);
+  parent.traverse(node => { if (node instanceof T.Group) batch(node, true); });
+  parent.traverse(node => { if (node instanceof T.Mesh) node.castShadow = false; });
 }
