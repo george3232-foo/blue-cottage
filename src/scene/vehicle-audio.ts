@@ -1,5 +1,6 @@
 import { MathUtils } from 'three';
 import type { FleetModel } from './vehicle-catalog';
+import type { ContactMaterial } from './vehicle-physics';
 
 function motorVoice(context: AudioContext) {
   const motor = context.createOscillator();
@@ -18,6 +19,7 @@ export function createVehicleAudio() {
   let player: ReturnType<typeof motorVoice>;
   let street: ReturnType<typeof motorVoice>;
   let enabled = true;
+  let noise: AudioBuffer | undefined;
 
   function unlock() {
     if (!enabled || typeof AudioContext === 'undefined') return;
@@ -25,6 +27,9 @@ export function createVehicleAudio() {
       context = new AudioContext();
       player = motorVoice(context);
       street = motorVoice(context);
+      noise = context.createBuffer(1, Math.ceil(context.sampleRate * .45), context.sampleRate);
+      const samples = noise.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
     }
     if (context.state === 'suspended') void context.resume().catch(() => {});
   }
@@ -70,8 +75,33 @@ export function createVehicleAudio() {
     sound.stop(at + duration);
   }
 
+  function contact(material: ContactMaterial, intensity: number, pan = 0) {
+    if (!enabled || !context || !noise || context.state !== 'running' || material === 'person') return;
+    const profile: Record<Exclude<ContactMaterial, 'person'>, [frequency: number, duration: number, resonance: number]> = {
+      stone: [180, .19, .7], wood: [580, .14, 1.25], metal: [1560, .31, 2.4],
+      glass: [4200, .33, 2.2], water: [720, .27, .6], rubber: [2050, .31, 5],
+    };
+    const [tone, duration, resonance] = profile[material];
+    const now = context.currentTime;
+    const sample = context.createBufferSource(), filter = context.createBiquadFilter();
+    const gain = context.createGain(), position = context.createStereoPanner();
+    sample.buffer = noise;
+    filter.type = 'bandpass';
+    filter.Q.value = resonance;
+    filter.frequency.setValueAtTime(tone, now);
+    filter.frequency.exponentialRampToValueAtTime(tone * .48, now + duration);
+    gain.gain.setValueAtTime(.025 + intensity * .65, now);
+    gain.gain.exponentialRampToValueAtTime(.001, now + duration);
+    position.pan.value = MathUtils.clamp(pan, -1, 1);
+    sample.connect(filter).connect(gain).connect(position).connect(context.destination);
+    sample.onended = () => { sample.disconnect(); filter.disconnect(); gain.disconnect(); position.disconnect(); };
+    sample.start(now);
+    sample.stop(now + duration);
+    if ((material === 'stone' || material === 'metal') && intensity > .37) cue('impact', intensity * .54, undefined, pan);
+  }
+
   return {
-    unlock, cue,
+    unlock, cue, contact,
     engine(model?: FleetModel, speed = 0, throttle = 0) { engine(player,model,speed,throttle); },
     nearby(model?: FleetModel, speed = 0, gain = 0, pan = 0) { engine(street,model,speed,.30,gain,pan); },
     toggle() {

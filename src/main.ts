@@ -47,6 +47,7 @@ const interactLabel = interact.querySelector('span')!;
 const onFootHint = element('on-foot-hint');
 const drivingHint = element('driving-hint');
 const brakeButton = element('brake-button');
+const jumpButton = element('jump-button');
 const drivingControls = element('driving-controls');
 const driveCamera = element('drive-camera');
 const vehicleLights = element('vehicle-lights');
@@ -108,6 +109,7 @@ requestAnimationFrame(() => {
         stage.dataset.driving = String(driving);
         element('view-label').textContent = driving ? 'Driving the town' : viewLabels.walk;
         onFootHint.hidden = driving;
+        jumpButton.hidden = driving;
         drivingHint.hidden = brakeButton.hidden = !driving;
         drivingControls.hidden = !driving;
         interact.hidden = !action;
@@ -190,7 +192,7 @@ requestAnimationFrame(() => {
         }
         return;
       }
-      const direction = walking && key === ' ' && event.target === canvas ? 'brake' : walkKeys[key];
+      const direction = walking && key === ' ' && event.target === canvas ? (driving ? 'brake' : 'jump') : walkKeys[key];
       if (walking && direction) {
         event.preventDefault();
         viewer.setWalkInput(`key:${event.code || event.key}`, direction);

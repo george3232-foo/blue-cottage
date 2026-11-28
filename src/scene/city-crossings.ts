@@ -5,9 +5,10 @@ import type { Materials } from './materials';
 import { townGround } from './neighbourhood-streets';
 import { createTownCharacter } from './town-character';
 import { signalColors, type Point, type RoadNode } from './traffic-roads';
+import { circleContact, footprintContact, footprintHitsCircle, type Contact, type VehicleFootprint } from './vehicle-physics';
 
 type Walker = ReturnType<typeof createTownCharacter>;
-type Crossing = { walker: Walker; node: RoadNode; acrossX: boolean; side: number; distance: number; readyAt: number; point: Point };
+type Crossing = { walker: Walker; node: RoadNode; acrossX: boolean; side: number; distance: number; readyAt: number; alarm: number; point: Point };
 type Passenger = { walker: Walker; from: Point; to: Point; progress: number; available: () => boolean };
 
 const colors = [0x9b6750, 0x6f8b68, 0x7c789b, 0xc49d58, 0x537f93];
@@ -36,6 +37,8 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
   const passengers: Passenger[] = [];
   const pool: Walker[] = [];
   const present: Point[] = [];
+  const people: Point[] = [];
+  const posts = new Map<string, VehicleFootprint[]>();
   let castSize = 0;
   let signalsAt = -1;
   const lastCenter = new T.Vector2(Infinity, Infinity);
@@ -55,6 +58,7 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
 
   function drawSignals(nodes: Iterable<RoadNode>, x: number, z: number, clock: number) {
     let index = 0;
+    posts.clear();
     for (const node of nodes) {
       if (!node.signal || Math.hypot(node.x - x, node.z - z) > (mobile ? 70 : 99) || index + 4 > signalLimit) continue;
       const phases = signalColors(node, clock);
@@ -65,6 +69,11 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
       ]) {
         transform.rotation.y = yaw;
         transform.position.set(node.x+dx*curb, townGround+.04, node.z+dz*curb);
+        const post = { x: transform.position.x, z: transform.position.z, yaw, halfWidth: .10, halfLength: .10, bottom: townGround, top: 2.35 };
+        const key = `${Math.floor(post.x / 10)},${Math.floor(post.z / 10)}`;
+        let group = posts.get(key);
+        if (!group) posts.set(key, group = []);
+        group.push(post);
         transform.updateMatrix();
         housings.setMatrixAt(index, transform.matrix);
         transform.position.x += Math.sin(yaw)*.115;
@@ -93,7 +102,7 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
   }
 
   function update(nodes: Iterable<RoadNode>, x: number, z: number, clock: number, dt: number, reduced: boolean,
-    freeJunction: (id: string) => boolean, vehicleAt: (x: number, y: number, z: number, r: number) => boolean) {
+    freeJunction: (id: string) => boolean, approaching: (x: number, y: number, z: number, r: number) => boolean) {
     root.position.set(-origin.x, 0, -origin.z);
     const refresh = clock - signalsAt > .19 || (lastCenter.x-x)**2 + (lastCenter.y-z)**2 > 12;
     const nearby = refresh ? [...nodes] : [];
@@ -109,10 +118,11 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
         const point = positionAt(node,acrossX,side*3.84);
         const walker = hire();
         walker.root.name = 'Pedestrian at a zebra crossing';
-        crossing.set(node.id,{ walker,node,acrossX,side,distance:0,readyAt:clock+1+node.offset%6,point });
+        crossing.set(node.id,{ walker,node,acrossX,side,distance:0,readyAt:clock+1+node.offset%6,alarm:0,point });
       }
     }
     present.length = 0;
+    people.length = 0;
     for (const [id, actor] of crossing) {
       const { node, acrossX, side, walker } = actor;
       if (Math.hypot(node.x-x,node.z-z) > 79) {
@@ -120,12 +130,13 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
         crossing.delete(id);
         continue;
       }
+      actor.alarm = Math.max(0, actor.alarm - dt);
       const light = signalColors(node,clock)[acrossX ? 1 : 0];
       if (!actor.distance && clock >= actor.readyAt && (!node.signal || light === 0) && freeJunction(id)) {
         let clear = true;
         for (const at of [-2.8, -1.53, 0, 1.53, 2.8]) {
           const p = positionAt(node,acrossX,at);
-          if (vehicleAt(p.x,.6,p.z,.45)) { clear = false; break; }
+          if (approaching(p.x,.6,p.z,.45)) { clear = false; break; }
         }
         if (clear) actor.distance = .001;
       }
@@ -133,7 +144,11 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
       if (actor.distance > 0) {
         const next = positionAt(node,acrossX,side*(3.84-actor.distance-.56));
         // Pause before a vehicle's swept footprint, even when the driver ignores the signal.
-        if (!vehicleAt(next.x,.6,next.z,.36)) gait = dt * 1.40;
+        if (!approaching(next.x,.6,next.z,.36)) gait = dt * (actor.alarm > 0 ? 2.4 : 1.40);
+        else if (actor.alarm > 0) {
+          const back = positionAt(node, acrossX, side * (3.84 - actor.distance + .50));
+          if (!approaching(back.x,.6,back.z,.36)) gait = -Math.min(actor.distance, dt * 2.15);
+        }
         actor.distance += gait;
         if (actor.distance >= 7.68) {
           actor.distance = 0;
@@ -142,8 +157,9 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
         } else present.push(actor.point);
       }
       Object.assign(actor.point,positionAt(node,acrossX,actor.side*(3.84-actor.distance)));
-      const yaw = acrossX ? -actor.side*Math.PI/2 : actor.side > 0 ? Math.PI : 0;
-      walker.pose(gait,false,dt,reduced);
+      people.push(actor.point);
+      const yaw = (acrossX ? -actor.side*Math.PI/2 : actor.side > 0 ? Math.PI : 0) + (gait < 0 ? Math.PI : 0);
+      walker.pose(Math.abs(gait),actor.alarm > 0,dt,reduced);
       walker.place(actor.point.x,townGround+.06,actor.point.z,townGround+.06,yaw,10);
     }
 
@@ -158,14 +174,46 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
       const t = rider.progress;
       rider.walker.pose(dt*1.12,false,dt,reduced);
       const px = T.MathUtils.lerp(rider.from.x,rider.to.x,t), pz = T.MathUtils.lerp(rider.from.z,rider.to.z,t);
+      if (t < .78) people.push({ x: px, z: pz });
       const yaw = Math.atan2(rider.to.x-rider.from.x,rider.to.z-rider.from.z);
       rider.walker.place(px,townGround+.08,pz,townGround+.08,yaw,10);
     }
     return refresh || crossing.size > 0 || passengers.length > 0;
   }
 
+  function* nearPosts(x: number, z: number, reach: number) {
+    for (let i = Math.floor((x - reach) / 10); i <= Math.floor((x + reach) / 10); i++) {
+      for (let j = Math.floor((z - reach) / 10); j <= Math.floor((z + reach) / 10); j++) yield* posts.get(`${i},${j}`) ?? [];
+    }
+  }
+
   return {
     root, update, get present() { return present; },
+    reactToCrash(x: number, z: number, strength: number, clock: number) {
+      for (const actor of crossing.values()) {
+        if (Math.hypot(actor.point.x - x, actor.point.z - z) > 3 + strength * 7) continue;
+        actor.alarm = 1.15 + strength;
+        actor.readyAt = Math.max(actor.readyAt, clock + actor.alarm);
+      }
+    },
+    vehicleContact(body: VehicleFootprint): Contact | undefined {
+      for (const post of nearPosts(body.x, body.z, Math.hypot(body.halfWidth, body.halfLength))) {
+        if (body.bottom >= post.top) continue;
+        const hit = footprintContact(body, post);
+        if (hit) return { ...hit, material: 'metal' };
+      }
+      for (const person of people) {
+        if (body.bottom >= 1.53) break;
+        const hit = circleContact(body, person.x, person.z, .30);
+        if (hit) return { ...hit, material: 'person' };
+      }
+    },
+    blocks(x: number, y: number, z: number, radius: number) {
+      for (const post of nearPosts(x, z, radius + .14)) {
+        if (y < post.top && footprintHitsCircle(post, x, z, radius)) return true;
+      }
+      return y < 1.47 && people.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (radius + .26) ** 2);
+    },
     board(bay: ParkingSpace, door: Point, available: () => boolean) {
       if (!bay.curb || passengers.length >= 4) return;
       const side = bay.curb.direction;

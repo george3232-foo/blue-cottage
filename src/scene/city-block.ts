@@ -1,16 +1,17 @@
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { batch, box, random } from './geometry';
+import { batch, box, cylinder, random } from './geometry';
 import type { Materials } from './materials';
 import { fixture, sign } from './neighbourhood-craft';
 import { townGround } from './neighbourhood-streets';
 import { chunkWidth, chunkDepth, roadHalf, type ChunkPlan, type Plot } from './city-layout';
-import type { Footprint } from './vehicle-physics';
+import type { ContactMaterial, VehicleFootprint } from './vehicle-physics';
+import type { PropSpec } from './world-objects';
 
-export type CityObstacle = Footprint & { height: number; door?: () => boolean };
+export type CityObstacle = VehicleFootprint & { material: ContactMaterial; moving?: boolean };
 export type CityPlace = {
   id: string; label: string; x: number; z: number; open: boolean;
-  door?: { hinge: T.Group; doorway: Footprint };
+  door?: { hinge: T.Group; doorway: VehicleFootprint; updateCollider: () => void };
   water?: T.Object3D;
 };
 export type CityPath = { x: number; z: number; length: number; yaw: number; animal?: boolean };
@@ -72,6 +73,7 @@ export function createCityBlocks(m: Materials) {
     const obstacles: CityObstacle[] = [];
     const places: CityPlace[] = [];
     const paths: CityPath[] = [];
+    const props: { group: T.Group; id: string; spec: PropSpec }[] = [];
     const owned = new Set<T.BufferGeometry>();
     const rng = random(plan.seed);
     const transform = new T.Object3D();
@@ -99,10 +101,16 @@ export function createCityBlocks(m: Materials) {
       piece(cube, material, color, x, y - .08, z, width, .16, depth, 0, 0, false);
     }
 
-    function barrier(x: number, z: number, width: number, depth: number, height: number, yaw = 0, door?: () => boolean) {
-      const obstacle = { x: plan.x + x, z: plan.z + z, halfWidth: width / 2, halfLength: depth / 2, height, yaw, door };
+    function barrier(x: number, z: number, width: number, depth: number, top: number, yaw = 0, material: ContactMaterial = 'stone', bottom = townGround) {
+      const obstacle: CityObstacle = { x: plan.x + x, z: plan.z + z, halfWidth: width / 2, halfLength: depth / 2, bottom, top, yaw, material };
       obstacles.push(obstacle);
       return obstacle;
+    }
+
+    function prop(name: string, x: number, z: number, spec: PropSpec, y = -.094) {
+      const group = fixture(root, name, [x, y, z]);
+      props.push({ group, id: `${plan.key}:prop:${props.length}`, spec });
+      return group;
     }
 
     function plant(x: number, z: number, height: number) {
@@ -114,12 +122,13 @@ export function createCityBlocks(m: Materials) {
         piece(canopy, m.leaves, shade(color, .85 + rng() * .29), x + Math.cos(angle) * radius * .53,
           height * (.58 + i * .103), z + Math.sin(angle) * radius * .55, radius, radius * 1.17, radius * .90, angle);
       }
-      barrier(x, z, height * .10, height * .10, height * .53);
+      barrier(x, z, height * .08, height * .08, height * .56, 0, 'wood');
     }
 
     function flowerBed(x: number, z: number, w: number, d: number) {
       piece(softCube, m.stone, 0xa99372, x, .025, z, w, .23, d);
       piece(softCube, m.leaves, 0x6d844a, x, .152, z, w * .91, .11, d * .84);
+      barrier(x, z, w, d, .19);
       for (let i = 0; i < w * d * 4; i++) {
         piece(smallRound, m.tile, pick(flowerColors), x + (rng() - .5) * w * .88, .24 + rng() * .11, z + (rng() - .5) * d * .8,
           .085, .056, .084, 0, 0, false);
@@ -131,7 +140,7 @@ export function createCityBlocks(m: Materials) {
       piece(post, m.iron, 0x3e4a48, x, .21, z, .135, .67, .135);
       piece(post, m.plain, 0xe5bf7d, x, 2.83, z, .169, .35, .169);
       piece(post, m.iron, 0x41534d, x, 3.05, z, .191, .112, .191);
-      barrier(x, z, .22, .22, 3.15);
+      barrier(x, z, .22, .22, 3.15, 0, 'metal');
     }
 
     function bench(x: number, z: number, yaw = 0) {
@@ -141,7 +150,7 @@ export function createCityBlocks(m: Materials) {
         piece(softCube, m.wood, 0x996e49, x + sin * back, y, z + cos * back, 1.7, .085, y === .4 ? .54 : .12, yaw);
       }
       for (const side of [-.63, .63]) piece(post, m.iron, 0x485950, x + cos * side, .2, z - sin * side, .061, .49, .061);
-      barrier(x, z, 1.7, .52, .94, yaw);
+      barrier(x, z, 1.7, .55, .94, yaw, 'wood');
     }
 
     function building(plot: Plot, x: number, z: number, width: number, depth: number, yaw: number, index: number) {
@@ -177,7 +186,9 @@ export function createCityBlocks(m: Materials) {
         add(cube, m.stone, 0xbfac8e, 0, townGround - .035, 0, width, .10, depth);
         add(softCube, m.wood, 0x9e6f4b, .75, .52, -run + 1.10, width * .62, 1.17, .79);
         const [counterX, counterZ] = front(.75, -run + 1.10);
-        barrier(counterX, counterZ, width * .62, .79, 1.17, yaw);
+        barrier(counterX, counterZ, width * .62, .79, 1.11, yaw, 'wood');
+        const [awningX, awningZ] = front(0, run + .33);
+        barrier(awningX, awningZ, width, .80, 2.32, yaw, 'wood', 2.09);
         for (let i = 0; i < 7; i++) add(smallRound, m.tile, pick(flowerColors), (i - 3) * width * .08 + .75, 1.14, -run + 1.08, .13, .10, .14);
         add(softCube, m.wood, 0x856549, 0, 1.52, -run + .31, width * .71, .13, .40);
         add(softCube, m.plain, 0xe9c686, 0, 2.12, .12, .57, .13, .46);
@@ -207,12 +218,20 @@ export function createCityBlocks(m: Materials) {
         door.traverse(node => { if (node instanceof T.Mesh) owned.add(node.geometry); });
         const id = `${plan.key}:shop:${index}`;
         const [ax, az] = front(0, run + .66);
-        const entry = barrier(lx, lz, doorway, .21, 2.17, yaw, () => door.rotation.y > 1.15);
+        const entry = barrier(lx, lz, doorway, .21, 2.13, yaw, 'glass');
+        const doorwayBounds = { ...entry };
+        entry.moving = true;
+        function updateCollider() {
+          entry.yaw = yaw + door.rotation.y;
+          entry.x = plan.x + px + Math.cos(entry.yaw) * doorway / 2;
+          entry.z = plan.z + pz - Math.sin(entry.yaw) * doorway / 2;
+        }
         const place = {
           id, label: shopNames[shopIndex][0], x: plan.x + ax, z: plan.z + az,
-          open: saved.has(id), door: { hinge: door, doorway: entry },
+          open: saved.has(id), door: { hinge: door, doorway: doorwayBounds, updateCollider },
         };
         door.rotation.y = place.open ? 1.92 : 0;
+        updateCollider();
         places.push(place);
       } else {
         wall(0, 0, width, depth);
@@ -292,6 +311,10 @@ export function createCityBlocks(m: Materials) {
         bench(x + side * width * .19, z + 1.68, side < 0 ? Math.PI : 0);
         flowerBed(x + side * width * .27, z - 1.8, 2.4, 1.23);
       }
+      const bin = prop('Park litter bin', x + width * .23, z + 2.38,
+        { width: .48, height: .71, depth: .48, mass: 14, release: 29, material: 'metal', pushable: true });
+      cylinder(bin, 'Enamel basket', .21, .24, .64, [0, .33, 0], m.iron, 0x547069, 12);
+      cylinder(bin, 'Basket opening', .205, .215, .065, [0, .668, 0], m.iron, 0x333f39, 12);
       if (market) {
         for (let i = 0; i < 3; i++) {
           const px = x + (i - 1) * width * .22, pz = z - Math.min(depth * .24, 4);
@@ -304,9 +327,28 @@ export function createCityBlocks(m: Materials) {
             piece(post, m.wood, 0x8c684b, px + side * 1.03, 1.54, pz - .47, .052, 1.49, .052);
             for (let j = 0; j < 4; j++) piece(smallRound, m.tile, pick(flowerColors), px + side * (.23 + j * .12), 1.03, pz + .26, .11, .087, .10);
           }
-          barrier(px, pz, 2.23, 1.33, 2.3);
+          barrier(px, pz, 2.23, 1.33, 1.02, 0, 'wood');
+          barrier(px, pz, 2.50, 1.77, 2.32, 0, 'wood', 2.18);
+          for (const side of [-1, 1]) barrier(px + side * 1.03, pz - .47, .11, .11, 2.26, 0, 'wood');
+          if (i === 2) {
+            const crate = prop('Loose timber produce crate', px - .70, pz + 1.25,
+              { width: .64, height: .43, depth: .48, mass: 9, release: 18, material: 'wood', pushable: true });
+            box(crate, 'Crate base', [.64, .08, .48], [0, .04, 0], m.wood, 0x92704e, .027);
+            for (const y of [.14, .26, .38]) {
+              for (const side of [-1, 1]) {
+                box(crate, 'Long timber slat', [.64, .066, .055], [0, y, side * .212], m.wood, 0xb98c5f, .014);
+                box(crate, 'Short timber slat', [.056, .066, .43], [side * .286, y, 0], m.wood, 0xc59a6d, .014);
+              }
+            }
+          }
         }
       } else if (park && width > 15 && depth > 15) {
+        for (const side of [-1, 1]) for (let panel = 0; panel < 2; panel++) {
+          const fence = prop('Breakaway park fence panel', x + side * (1.95 + 1.68 * panel), z + depth / 2 - 1.30,
+            { width: 1.64, height: .68, depth: .135, mass: 22, release: 1370, material: 'wood' });
+          for (const y of [.21, .49]) box(fence, 'Cross rail', [1.64, .085, .068], [0, y, 0], m.wood, 0xa88761, .02);
+          for (let i = 0; i < 6; i++) box(fence, 'Picket', [.135, .68, .067], [(i - 2.5) * .26, .34, .04], m.wood, 0xb5946d, .02);
+        }
         const fx = x + width * .21, fz = z - depth * .23;
         piece(post, m.stone, 0xc4b28f, fx, .11, fz, 2.03, .48, 2.03);
         piece(post, m.glass, 0x4e97aa, fx, .37, fz, 1.84, .05, 1.84);
@@ -356,7 +398,7 @@ export function createCityBlocks(m: Materials) {
     }
     function canal(x0: number, z0: number, x1: number, z1: number) {
       if (x0 >= x1 || z0 >= z1) return;
-      barrier((x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, -.1);
+      barrier((x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, -.1, 0, 'water');
     }
     function bridge(x: number, z: number, length: number, yaw: number) {
       const width = roadHalf * 2;
@@ -368,7 +410,7 @@ export function createCityBlocks(m: Materials) {
         for (let p = -length / 2 + .24; p < length / 2; p += 1.24) {
           piece(post, m.iron, 0x647d6c, px + Math.cos(yaw) * p, .20, pz - Math.sin(yaw) * p, .068, .67, .068);
         }
-        barrier(px, pz, length, .12, .59, yaw);
+        barrier(px, pz, length, .12, .59, yaw, 'metal');
       }
     }
     if (!hasHarbor) land(0, 0, chunkWidth, chunkDepth);
@@ -463,6 +505,11 @@ export function createCityBlocks(m: Materials) {
           lamp(x + (width/2-.9)*side,z-depth*.32);
           plant(x + (width/2-1.3)*side,z+depth*.33,3.2);
         }
+        const cone = prop('Parking court traffic cone', x - width / 2 + 1.75, z + depth / 2 - 1.9,
+          { width: .33, height: .46, depth: .33, mass: 3.5, release: 9, material: 'rubber', pushable: true });
+        box(cone, 'Weighted cone base', [.33, .045, .33], [0, .025, 0], m.iron, 0x47494b, .025);
+        cylinder(cone, 'Traffic cone', .022, .138, .42, [0, .246, 0], m.tile, 0xd96841, 12);
+        cylinder(cone, 'Reflector band', .070, .095, .077, [0, .255, 0], m.tile, 0xf4dfc6, 12);
         yield;
         continue;
       }
@@ -495,9 +542,11 @@ export function createCityBlocks(m: Materials) {
       for (const side of [-1,1]) slab(x+side*4.62,z,.088,2.22,-.075,bay.stop ? 0xecb64e : 0xe8d8b6);
       if (bay.stop) {
         const edge = z - bay.curb.direction*1.60;
-        piece(post,m.iron,0x58716f,x+3.9,.88,edge,.056,1.79,.056);
-        piece(softCube,m.tile,0x42999c,x+3.9,1.68,edge,.35,.34,.085);
-        piece(cube,m.plain,0xe6ddbd,x+3.9,1.68,edge+.045,.22,.11,.016);
+        const stop = prop('Harbor Loop bus stop sign', x + 3.9, edge,
+          { width: .14, height: 1.97, depth: .14, mass: 15, release: 710, material: 'metal' });
+        cylinder(stop, 'Transit pole', .028, .05, 1.82, [0, .91, 0], m.iron, 0x58716f, 12);
+        box(stop, 'Route marker', [.35, .34, .085], [0, 1.78, 0], m.tile, 0x42999c, .03);
+        box(stop, 'Route lettering', [.22, .11, .016], [0, 1.78, .045], m.plain, 0xe6ddbd, .01);
         for (let n=-2;n<=2;n++) slab(x+n*1.67,z-.97,.82,.077,-.075,0xecb64e);
       }
     }
@@ -513,8 +562,12 @@ export function createCityBlocks(m: Materials) {
       root.add(mesh);
       yield;
     }
+    for (const { group } of props) {
+      batch(group, true);
+      group.traverse(node => { if (node instanceof T.Mesh) owned.add(node.geometry); });
+    }
     return {
-      root, obstacles, places, paths,
+      root, obstacles, places, paths, props,
       dispose() {
         root.removeFromParent();
         root.traverse(node => { if (node instanceof T.InstancedMesh) node.dispose(); });

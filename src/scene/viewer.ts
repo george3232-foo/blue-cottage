@@ -11,7 +11,9 @@ import { atChunk, chunkKey, districtName } from './city-layout';
 import { createCityCrossings } from './city-crossings';
 import { createOpenWorld } from './open-world';
 import { createTownVehicles } from './town-vehicles';
-import { footprintHitsCircle } from './vehicle-physics';
+import { createWorldObjects, type PropContact } from './world-objects';
+import { createImpactEffects } from './impact-effects';
+import { townGround } from './neighbourhood-streets';
 
 function view(target: XYZ, offset: XYZ, span: [number, number]) {
   return { target: point(target), position: point(target).add(point(offset)), span };
@@ -124,27 +126,67 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   const scene = new T.Scene();
   const lighting = lightScene(scene, mobile);
   const walkWorld = createWalkWorld();
+  const props = createWorldObjects(mobile);
+  const effects = createImpactEffects(mobile);
   const model = createCottage(walkWorld);
   const neighbourhood = createNeighbourhood(model.materials, walkWorld);
-  const openWorld = createOpenWorld(model.materials, [neighbourhood.fountain]);
+  const openWorld = createOpenWorld(model.materials, [neighbourhood.fountain], props);
   const crossings = createCityCrossings(model.materials, openWorld.origin, mobile);
-  const vehicles = createTownVehicles(walkWorld, neighbourhood.vehicles, chunkKey,
-    body => openWorld.blocksVehicle(body) || crossings.present.some(p => footprintHitsCircle(body, p.x, p.z, .31)),
-    model.materials.plain, mobile);
+  const terrain = (x: number, z: number) => openWorld.terrain(x, z) ?? walkWorld.terrain(x, z);
+  const vehicles = createTownVehicles(walkWorld, neighbourhood.vehicles, chunkKey, {
+    contact(body, firstHit) {
+      const world = openWorld.vehicleContact(body, firstHit);
+      if (world && firstHit) return world;
+      const loose = props.vehicleContact(body);
+      const crossing = crossings.vehicleContact(body);
+      let hit: PropContact | undefined = world;
+      for (const candidate of [loose, crossing]) if (candidate && (!hit || candidate.depth > hit.depth)) hit = candidate;
+      return hit;
+    },
+    terrain,
+    strikeProp: props.strike,
+    stepProps(dt, x, z) {
+      const moved = props.update(dt, x, z);
+      if (moved) renderer.shadowMap.needsUpdate = true;
+      return moved;
+    },
+    effect(hit, strength, x, y, z) {
+      effects.emit(hit.material ?? 'stone', x, y, z, strength, hit.nx, hit.nz);
+      if (strength >= .25 || hit.material === 'person') {
+        openWorld.reactToCrash(x, z, strength);
+        crossings.reactToCrash(x, z, strength, traffic.time);
+      }
+    },
+    smoke: (x, y, z) => effects.emit('smoke', x, y, z, .65),
+  }, model.materials.plain, mobile);
   const traffic = vehicles.traffic;
   traffic.onBoarding((bay, actor) => {
     const side = bay.curb!.direction;
     crossings.board(bay, { x: bay.x + side * actor.halfLength * .6, z: bay.z - side * actor.halfWidth },
       () => actor.part.group.parent !== null && Math.abs(actor.state.speed) < .4 && vehicles.occupied !== actor);
   });
-  const crossingVehicle = (x: number, y: number, z: number, r: number) => vehicles.hitsVehicle(x, y, z, r, true);
   const walker = createTownWalk(walkWorld, model.materials, openWorld.origin);
+  function hazardAhead(x: number, y: number, z: number, radius: number) {
+    const p = walker.position;
+    return vehicles.approaching(x, y, z, radius) || props.blocks(x, y - .25, z, radius, .6) ||
+      !vehicles.occupied && y < p.y + 1.55 && y + .35 > p.y && (p.x - x) ** 2 + (p.z - z) ** 2 < (radius + .29) ** 2;
+  }
   walkWorld.setExtraCollision({
-    body: (x, z, radius) => openWorld.blocksBody(x, z, radius) || vehicles.hitsVehicle(x, .6, z, radius),
-    camera: (x, y, z) => openWorld.blocksCamera(x, y, z) || vehicles.hitsVehicle(x, y, z, .18),
+    body: (x, y, z, radius) => openWorld.blocksBody(x, y, z, radius) || props.blocks(x, y + .035, z, radius, 1.56) ||
+      crossings.blocks(x, y, z, radius) || vehicles.hitsVehicle(x, y + .41, z, radius),
+    camera: (x, y, z) => openWorld.blocksCamera(x, y, z) || props.blocks(x, y - .18, z, .18, .36) || vehicles.hitsVehicle(x, y, z, .18),
+    support(x, z, ceiling, landing) {
+      const surface = openWorld.terrain(x, z)?.height ?? townGround;
+      if (!landing) return surface <= ceiling ? surface : townGround;
+      return Math.max(surface <= ceiling ? surface : townGround, props.support(x, z, ceiling), vehicles.support(x, z, ceiling));
+    },
+    push: props.push,
   });
   vehicles.updateVisibility(false);
-  scene.add(model.root, neighbourhood.root, walker.root, openWorld.root, vehicles.root);
+  scene.add(model.root, neighbourhood.root, walker.root, openWorld.root, vehicles.root, effects.mesh);
+  for (const { group, id, spec } of neighbourhood.props) props.register(group, id, spec);
+  props.setScenery((x, z, reach) => [...openWorld.obstaclesNear(x, z, reach), ...walkWorld.obstaclesNear(x, z, reach)],
+    (x, z) => terrain(x, z).height);
   openWorld.root.add(crossings.root);
   const fog = new T.Fog(0x86bbcf, 133, 234);
   let town = true;
@@ -340,6 +382,8 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       neighbourhood.root.position.setScalar(0);
       neighbourhood.root.visible = town;
       openWorld.root.visible = false;
+      props.show(false);
+      effects.mesh.visible = false;
       vehicles.updateVisibility(false);
       lighting.setup(town);
       renderer.shadowMap.needsUpdate = true;
@@ -378,6 +422,9 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     mode = 'walk';
     vehicles.unlockSound();
     openWorld.root.visible = true;
+    props.show(true);
+    void props.prepare().catch(error => console.warn('Movable scenery physics could not load', error));
+    effects.mesh.visible = true;
     walker.root.visible = !vehicles.occupied;
     returningToWalk = true;
     needsRender = true;
@@ -507,9 +554,9 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   }
 
   function showExplorationStatus(now: number) {
-    const { x, z } = walker.position;
+    const { x, y, z } = walker.position;
     const occupied = vehicles.occupied;
-    const nearby = occupied ? undefined : vehicles.nearest(x, z, 3.65);
+    const nearby = occupied ? undefined : vehicles.nearest(x, z, 3.65, y);
     const place = occupied || nearby ? undefined : openWorld.closestPlace(x, z);
     const action = occupied ? (occupied.rideable ? (occupied.spec.style === 'scooter' ? 'Get off scooter' : 'Dismount') : 'Exit vehicle')
       : nearby ? `${nearby.rideable ? 'Ride' : 'Enter'} ${nearby.part.label}`
@@ -521,8 +568,10 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     if (occupied) {
       const speed = occupied.state.speed;
       const vehicleLabel = speed < -.2 ? (occupied.rideable ? 'Backing up' : 'Reverse') : occupied.part.label;
-      const damage = Math.round(Math.max(occupied.damage.front, occupied.damage.rear)*100);
-      status = `${Math.round(Math.abs(speed) * 3.6)} km/h · ${vehicleLabel}${damage ? ` · ${damage}% damage` : ''}`;
+      const { front, rear, left, right } = occupied.damage;
+      const damage = Math.round(Math.max(front, rear, left, right) * 100);
+      const condition = front > .97 ? 'engine stalled' : damage ? `${damage}% damage` : '';
+      status = `${Math.round(Math.abs(speed) * 3.6)} km/h · ${vehicleLabel}${condition ? ` · ${condition}` : ''}`;
     }
     if (now < noticeUntil) status = explorationNotice;
     const key = `${Boolean(occupied)}|${action}|${status}`;
@@ -534,7 +583,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   function interact() {
     if (mode !== 'walk') return;
     explorationNotice = '';
-    const { x, z } = walker.position;
+    const { x, y, z } = walker.position;
     const occupied = vehicles.occupied;
     if (occupied) {
       const exit = vehicles.exit();
@@ -545,10 +594,11 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
         canvas.setAttribute('aria-label', walkLabel);
       } else {
         const leaving = occupied.rideable ? 'getting off' : 'getting out';
-        explorationNotice = Math.abs(occupied.state.speed) > .8 ? `Brake before ${leaving}` : 'No room to exit here';
+        const { speed, slip, spin } = occupied.state;
+        explorationNotice = Math.hypot(speed, slip) > .8 || Math.abs(spin) >= .4 ? `Brake before ${leaving}` : 'No room to exit here';
       }
     } else {
-      const nearby = vehicles.nearest(x, z, 3.65);
+      const nearby = vehicles.nearest(x, z, 3.65, y);
       const place = nearby ? undefined : openWorld.closestPlace(x, z);
       if (nearby) {
         vehicles.enter(nearby);
@@ -647,14 +697,15 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       averageFrame = T.MathUtils.damp(averageFrame, Math.min(elapsed,.12), .56, delta);
       trafficQuality = T.MathUtils.damp(trafficQuality, T.MathUtils.clamp(.032/averageFrame,.63,1), .65, delta);
       walker.camera.getWorldDirection(travelDirection);
-      if (vehicles.update(delta, x, z, walker.driveInput(), reducedMotion.matches, travelDirection, trafficQuality)) needsRender = true;
+      if (vehicles.update(delta, x, z, walker.driveInput(), reducedMotion.matches, travelDirection, trafficQuality, walker.position.y)) needsRender = true;
       const occupied = vehicles.occupied;
       if (walker.update(delta, reducedMotion.matches, occupied?.state, occupied?.model.length)) needsRender = true;
-      if (crossings.update(traffic.nodes, x, z, traffic.time, delta, reducedMotion.matches, traffic.junctionFree, crossingVehicle)) needsRender = true;
+      if (crossings.update(traffic.nodes, x, z, traffic.time, delta, reducedMotion.matches, traffic.junctionFree, hazardAhead)) needsRender = true;
       traffic.setCrossings(crossings.present);
       if (lighting.follow(walker.position.x - openWorld.origin.x, walker.position.z - openWorld.origin.z)) renderer.shadowMap.needsUpdate = needsRender = true;
       showExplorationStatus(now);
-      if (openWorld.updateActivities(x, z, now / 1000, delta, reducedMotion.matches)) needsRender = true;
+      if (openWorld.updateActivities(x, z, now / 1000, delta, reducedMotion.matches, hazardAhead)) needsRender = true;
+      if (effects.update(delta, openWorld.origin)) needsRender = true;
     }
     if (neighbourhood.root.visible && !reducedMotion.matches && (walking || (!held && !flight && horizontal / camera.zoom < 63)) && now - previousMotion > 48) {
       previousMotion = now;

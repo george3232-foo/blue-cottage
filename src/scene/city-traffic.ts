@@ -20,6 +20,7 @@ type Adapter<T extends TrafficActor> = {
   spawn: (spec: FleetSpec) => T | undefined;
   retire: (actor: T) => void;
   blocked: (actor: T, pose: RoadPose) => boolean;
+  collided?: (actor: T, pose: RoadPose) => boolean;
   nearby: (x: number, z: number, range: number) => Iterable<T>;
   moved?: (actor: T) => void;
 };
@@ -270,7 +271,7 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
   function move(actor: T, pose: RoadPose, distance: number, dt: number) {
     const state = actor.state;
     if (api.blocked(actor,pose)) {
-      state.speed = 0;
+      if (!api.collided?.(actor, pose)) state.speed = 0;
       actor.signals.brake = true;
       return false;
     }
@@ -353,6 +354,23 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
     driver.trip = { distance:0,lane,curve:roadCurve(actor.state,lanePose(lane,end),3.2) };
     actor.signals.indicator = -1;
     actor.signals.boarding = false;
+  }
+
+  function rejoin(actor: T, spec: FleetSpec, laneId: string) {
+    const lane = graph.lanes.get(laneId);
+    if (!lane) return false;
+    const at = projection(lane, actor.state);
+    const center = lanePose(lane, at);
+    const distance = 4.8 + actor.halfLength * .5;
+    if (at < 1 || at + distance > lane.length - actor.halfLength - 1 ||
+      rangeSquared(center, actor.state) > 1.65 ** 2 || Math.abs(angleDelta(actor.state.yaw, lane.yaw)) > .40 ||
+      !freeAhead(actor, lane, at - 1, distance + 5)) return false;
+    const curve = roadCurve(actor.state, lanePose(lane, at + distance), distance * .36);
+    for (let s = .35; s <= curve.length; s += .35) if (api.blocked(actor, curve.at(s))) return false;
+    add(actor, spec, lane, at);
+    actor.state.speed = 0;
+    drivers.get(actor)!.trip = { lane, curve, distance: 0 };
+    return true;
   }
 
   function driveLane(actor: T, driver: Driver, dt: number, player: Point) {
@@ -493,7 +511,11 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
     return changed;
   }
 
-  return { update, setPlans, forget,
+  return { update, setPlans, forget, rejoin,
+    laneOf(actor: T) {
+      const driver = drivers.get(actor);
+      return !driver?.trip ? driver?.lane?.id : undefined;
+    },
     setCrossings(points: readonly Point[]) { crossings=points; },
     onBoarding(callback: (bay: ParkingSpace, actor: T) => void) { boarding=callback; },
     get time() { return seconds; },

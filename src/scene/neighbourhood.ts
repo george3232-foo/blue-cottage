@@ -13,6 +13,7 @@ import { buildShop, shops } from './neighbourhood-shops';
 import { buildStreets, cobbles, curbFittings, highStreetWalkBack, shelter, stopSign, streetLamp, wasteBin, westLoopWalkEdge } from './neighbourhood-streets';
 import type { WalkWorld } from './walk-world';
 import type { CarSpec, VehicleSpec } from './town-vehicles';
+import type { PropSpec } from './world-objects';
 
 function finishLot(group: T.Group, moving: T.Group[] = []) {
   group.updateWorldMatrix(true, true);
@@ -136,6 +137,7 @@ export function createNeighbourhood(m: Materials, walkWorld: WalkWorld) {
   root.name = 'Fountain Square neighbourhood';
   const parts: ScenePart[] = [];
   const motions: Motion[] = [];
+  const props: { group: T.Object3D; id: string; spec: PropSpec }[] = [];
   function place(id: string, label: string, category: string, description: string, at: XYZ, build: (group: T.Group) => void | T.Group[], yaw = 0, lean = 0) {
     const group = fixture(root, label, at, yaw);
     group.rotation.z = lean;
@@ -143,6 +145,12 @@ export function createNeighbourhood(m: Materials, walkWorld: WalkWorld) {
     group.userData.part = part;
     parts.push(part);
     const moving = build(group) ?? [];
+    group.traverse(node => {
+      const spec = node.userData.physicsProp as PropSpec | undefined;
+      if (!spec || !(node instanceof T.Group)) return;
+      props.push({ group: node, id: `hub:${id}:${props.length}`, spec });
+      moving.push(node);
+    });
     walkWorld.add(group, false, moving);
     finishLot(group, moving);
     return group;
@@ -228,5 +236,5 @@ export function createNeighbourhood(m: Materials, walkWorld: WalkWorld) {
   }
   root.updateWorldMatrix(true, true);
   const bounds = new Map(parts.map(part => [part.group, new T.Box3().setFromObject(part.group)]));
-  return { root, parts, motions, bounds, vehicles, fountain };
+  return { root, parts, motions, bounds, vehicles, fountain, props };
 }

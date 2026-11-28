@@ -117,9 +117,9 @@ dialog img { width: 100%; display: block; height: auto; max-height: max(210px, c
   .walk-pad button { height: 43px; padding: 0; font-size: 21px; line-height: 1; pointer-events: auto; }
   .walk-pad button:first-child { grid-column: 2; }
   .walk-pad button:nth-child(2) { grid-column: 1; }
-  .walk-pad #brake-button { position: absolute; right: 0; bottom: 0; width: 72px; font-size: 13px; }
+  .walk-pad #brake-button, .walk-pad #jump-button { position: absolute; right: 0; bottom: 0; width: 72px; font-size: 13px; }
   .walk-guide { left: auto; right: clamp(10px, 3vw, 52px); max-width: calc(100% - 165px); }
-  .stage[data-driving=true] .walk-guide { bottom: calc(clamp(10px, 2vw, 30px) + 49px); }
+  .walk-guide { bottom: calc(clamp(10px, 2vw, 30px) + 49px); }
   .stage[data-walking=true] .inspector { bottom: calc(clamp(10px, 2vw, 30px) + 100px); }
 }
 

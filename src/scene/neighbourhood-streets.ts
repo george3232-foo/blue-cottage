@@ -2,6 +2,7 @@ import * as T from 'three';
 import { box, cylinder, mesh, random, surfacePatch, type XYZ } from './geometry';
 import type { Materials } from './materials';
 import { bar, bench, cream, fixture, iron, pebble, pot, sign, timber, tube } from './neighbourhood-craft';
+import type { PropSpec } from './world-objects';
 
 export const streetNear = 6.71;
 export const streetFar = 13.16;
@@ -170,6 +171,7 @@ export function streetLamp(parent: T.Group, m: Materials, at: XYZ, height = 3.27
 
 export function stopSign(parent: T.Group, m: Materials, at: XYZ, yaw: number) {
   const g = fixture(parent, 'Painted octagonal stop sign', at, yaw);
+  g.userData.physicsProp = { width: .13, depth: .13, height: 2.19, mass: 18, release: 780, material: 'metal' } satisfies PropSpec;
   cylinder(g, 'Stop sign post', .040, .04, 1.85, [0, .925, 0], m.iron, iron, 10);
   cylinder(g, 'Octagon trimmed in white', .348, .348, .052, [0, 1.85, 0], m.iron, cream, 8).rotation.x = Math.PI / 2;
   cylinder(g, 'Pressed red octagon', .318, .318, .037, [0, 1.85, .023], m.iron, 0xa6423d, 8).rotation.x = Math.PI / 2;
@@ -177,13 +179,14 @@ export function stopSign(parent: T.Group, m: Materials, at: XYZ, yaw: number) {
 }
 
 export function wasteBin(parent: T.Group, m: Materials, at: XYZ, tint: number) {
-  const [x, y, z] = at;
-  cylinder(parent, 'Tapered litter basket', .235, .281, .68, [x, y + .35, z], m.iron, tint, 16);
-  cylinder(parent, 'Raised litter-bin rim', .297, .301, .091, [x, y + .71, z], m.iron, iron, 16);
-  cylinder(parent, 'Open hole in litter bin', .223, .225, .030, [x, y + .762, z], m.plain, 0x333f36, 16);
+  const bin = fixture(parent, 'Street litter bin', at);
+  bin.userData.physicsProp = { width: .58, depth: .58, height: .77, mass: 16, release: 32, material: 'metal', pushable: true } satisfies PropSpec;
+  cylinder(bin, 'Tapered litter basket', .235, .281, .68, [0, .35, 0], m.iron, tint, 16);
+  cylinder(bin, 'Raised litter-bin rim', .297, .301, .091, [0, .71, 0], m.iron, iron, 16);
+  cylinder(bin, 'Open hole in litter bin', .223, .225, .030, [0, .762, 0], m.plain, 0x333f36, 16);
   for (let i = 0; i < 12; i++) {
     const a = i / 6 * Math.PI;
-    bar(parent, 'Basket stave', [x + Math.cos(a) * .227, y + .08, z + Math.sin(a) * .227], [x + Math.cos(a) * .277, y + .67, z + Math.sin(a) * .277], .027, m.iron, tint);
+    bar(bin, 'Basket stave', [Math.cos(a) * .227, .08, Math.sin(a) * .227], [Math.cos(a) * .277, .67, Math.sin(a) * .277], .027, m.iron, tint);
   }
 }
 
@@ -194,10 +197,13 @@ export function shelter(parent: T.Group, m: Materials) {
     for (const z of [-.79, .78]) bar(parent, 'Transit shelter steel column', [x, .038, z], [x, 2.57, z], .055, m.iron, iron);
   }
   for (const x of [-w / 4, w / 4]) {
+    const panel = fixture(parent, 'Bus shelter glazing', [x, .23, -.80]);
+    panel.userData.physicsProp = { width: w / 2 - .075, depth: .035, height: 2.10, mass: 11,
+      release: 420, material: 'glass', glass: true } satisfies PropSpec;
     const pane = new T.Mesh(new T.PlaneGeometry(w / 2 - .075, 2.10), glass);
     pane.name = 'Tinted bus shelter windscreen';
-    pane.position.set(x, 1.28, -.80);
-    parent.add(pane);
+    pane.position.y = 1.05;
+    panel.add(pane);
   }
   for (let i = 0; i < 10; i++) {
     const z = (i - 4.5) * .188;

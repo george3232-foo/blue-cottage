@@ -4,6 +4,7 @@ import type { Materials } from './materials';
 import { bar, bench, cream, daisies, fixture, iron, pebble, pot, rail, sign, timber, tree, tube } from './neighbourhood-craft';
 import { crate, umbrella } from './neighbourhood-shops';
 import { streetLamp, wasteBin } from './neighbourhood-streets';
+import type { PropSpec } from './world-objects';
 
 export type Motion = { at: T.Vector3; update: (time: number) => void };
 export const greens = [0x86a640, 0x6b913c, 0x9eac40, 0x597b39, 0x7a9b44];
@@ -185,7 +186,12 @@ export function parkGrounds(parent: T.Group, m: Materials) {
   path(parent, m, [[2.27, .062, 4.69], [5.28, .062, 4.92], [8.76, .062, 3.22], [10.84, .062, .88]], 1.13);
   const fence = (x: number, z: number, length: number, yaw: number, color: number) => {
     const g = fixture(parent, 'Garden fence run', [x, .039, z], yaw);
-    rail(g, m, length - .16, .69, color, true);
+    const count = Math.ceil((length - .16) / 2.0), width = (length - .16) / count;
+    for (let i = 0; i < count; i++) {
+      const panel = fixture(g, 'Breakaway garden fence panel', [(i - (count - 1) / 2) * width, 0, 0]);
+      panel.userData.physicsProp = { width, depth: .14, height: .69, mass: 25, release: 1500, material: 'wood' } satisfies PropSpec;
+      rail(panel, m, width, .69, color, true);
+    }
     for (const side of [-1, 1]) {
       box(g, 'Clay-brick fence pier', [.317, .87, .333], [side * length / 2, .44, .025], m.stone, 0xa26a51, .041);
       for (const y of [.22, .41, .60]) box(g, 'Park pier mortar course', [.322, .025, .336], [side * length / 2, y, .025], m.stone, 0xb9906d, .008);

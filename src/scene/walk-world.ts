@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { townGround } from './neighbourhood-streets';
-import type { Footprint } from './vehicle-physics';
+import type { Contact, ContactMaterial, GroundSample, VehicleFootprint } from './vehicle-physics';
+import type { PropObstacle } from './world-objects';
 
 const maxStep = .25;
 const cellSize = 3;
@@ -14,6 +15,8 @@ type Surface = {
   index: T.BufferAttribute | null;
   step: boolean;
   tread: boolean;
+  material: ContactMaterial;
+  terrain?: GroundSample['surface'];
   worldPositions?: T.BufferAttribute;
 };
 
@@ -46,7 +49,15 @@ function makeSurface(mesh: T.Mesh, stairs: boolean): Surface | undefined {
   const bounds = localBounds.clone().applyMatrix4(matrix);
   if (bounds.isEmpty() || bounds.max.y <= townGround + .001 || bounds.min.y >= 9) return;
   const tread = stairs || !!mesh.userData.walkStep;
-  return { bounds, localBounds, matrix, positions, index: geometry.index, step: tread || bounds.max.y <= .20, tread };
+  const name = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material)?.name;
+  const material = name === 'painted wood' || name === 'bark' ? 'wood' : name === 'window glass' ? 'glass' :
+    name === 'painted metal' || name === 'copper' ? 'metal' : 'stone';
+  let terrain: GroundSample['surface'] | undefined;
+  if (/asphalt/i.test(mesh.name)) terrain = 'asphalt';
+  else if (/paving|curb stone|sidewalk/i.test(mesh.name)) terrain = 'stone';
+  else if (/gravel/i.test(mesh.name)) terrain = 'gravel';
+  else if (name === 'foliage' && bounds.max.y < .20 && bounds.max.x - bounds.min.x > 1.4) terrain = 'grass';
+  return { bounds, localBounds, matrix, positions, index: geometry.index, step: tread || bounds.max.y <= .20, tread, material, terrain };
 }
 
 function clipHeight(input: T.Vector3[], count: number, output: T.Vector3[], height: number, keepAbove: boolean) {
@@ -82,8 +93,10 @@ export function createWalkWorld() {
   const cells = new Map<string, Surface[]>();
   const doors: Surface[] = [];
   let extra: {
-    body: (x: number, z: number, radius: number) => boolean;
+    body: (x: number, y: number, z: number, radius: number) => boolean;
     camera: (x: number, y: number, z: number) => boolean;
+    support?: (x: number, z: number, ceiling: number, landing: boolean) => number | undefined;
+    push?: (x: number, y: number, z: number, radius: number, dx: number, dz: number) => void;
   } | undefined;
   const key = (x: number, z: number) => `${x},${z}`;
   const at = (x: number, z: number) => cells.get(key(Math.floor(x / cellSize), Math.floor(z / cellSize))) ?? [];
@@ -98,9 +111,8 @@ export function createWalkWorld() {
   const cameraPoint = new T.Vector3();
   const polygon = Array.from({ length: 5 }, () => new T.Vector3());
   const clipped = Array.from({ length: 5 }, () => new T.Vector3());
-  const vehicleBox = new T.Box3();
-  const vehicleTriangle = new T.Triangle();
   const carCandidates = new Set<Surface>();
+  const propObstacles = new WeakMap<Surface, PropObstacle>();
 
   // The cell and mesh bounds filter candidates; only nearby meshes need world-space triangles.
   function someTriangle(surface: Surface, test: () => boolean) {
@@ -164,14 +176,14 @@ export function createWalkWorld() {
     };
   }
 
-  function ground(x: number, z: number, previous: number) {
-    let y = townGround;
-    const ceiling = previous + maxStep;
+  function ground(x: number, z: number, previous: number, landing = false) {
+    const ceiling = previous + (landing ? .015 : maxStep);
+    let y = extra?.support?.(x, z, ceiling, landing) ?? townGround;
     groundRay.origin.set(x, ceiling, z);
     foot.set(x, 0, z);
     for (const surface of at(x, z)) {
       const { bounds } = surface;
-      if (!surface.step || bounds.max.y <= y || bounds.min.y > ceiling || !overlapsXZ(bounds, x, z, surface.tread ? treadReach : 0)) continue;
+      if ((!surface.step && !landing) || bounds.max.y <= y || bounds.min.y > ceiling || !overlapsXZ(bounds, x, z, surface.tread ? treadReach : 0)) continue;
       someTriangle(surface, () => {
         const { a, b, c } = triangle;
         if (groundRay.intersectTriangle(a, b, c, true, hit)) {
@@ -193,8 +205,46 @@ export function createWalkWorld() {
     return y;
   }
 
+  function terrain(x: number, z: number): GroundSample {
+    let y = townGround, surface: GroundSample['surface'] = 'grass';
+    groundRay.origin.set(x, y + .28, z);
+    for (const item of at(x, z)) {
+      if (!item.terrain || item.bounds.max.y <= y || !overlapsXZ(item.bounds, x, z, 0)) continue;
+      someTriangle(item, () => {
+        const { a, b, c } = triangle;
+        if (groundRay.intersectTriangle(a, b, c, true, hit) && hit.y > y && hit.y < .13) {
+          y = hit.y;
+          surface = item.terrain!;
+        }
+        return y >= item.bounds.max.y - .0001;
+      });
+    }
+    return { height: y, surface };
+  }
+
+  function obstaclesNear(x: number, z: number, reach: number) {
+    const result = new Set<PropObstacle>();
+    for (let i = Math.floor((x - reach) / cellSize); i <= Math.floor((x + reach) / cellSize); i++) {
+      for (let j = Math.floor((z - reach) / cellSize); j <= Math.floor((z + reach) / cellSize); j++) {
+        for (const item of cells.get(key(i, j)) ?? []) {
+          const { min, max } = item.bounds;
+          if (max.y < .22 || min.y > 2.75 || !overlapsXZ(item.bounds, x, z, reach)) continue;
+          if (max.x - min.x < .04 || max.z - min.z < .04 || max.y - min.y < .08) continue;
+          let obstacle = propObstacles.get(item);
+          if (!obstacle) {
+            obstacle = { x: (min.x + max.x) / 2, z: (min.z + max.z) / 2, yaw: 0, bottom: min.y, top: max.y,
+              halfWidth: (max.x - min.x) / 2, halfLength: (max.z - min.z) / 2, material: item.material };
+            propObstacles.set(item, obstacle);
+          }
+          result.add(obstacle);
+        }
+      }
+    }
+    return result;
+  }
+
   function blocksBody(x: number, floor: number, z: number, radius: number) {
-    if (extra?.body(x, z, radius)) return true;
+    if (extra?.body(x, floor, z, radius)) return true;
     const top = floor + 1.62;
     function blocks(surface: Surface) {
       // Reachable steps may overlap the player's feet as they approach the riser.
@@ -227,13 +277,11 @@ export function createWalkWorld() {
     return doors.some(blocks) || at(x, z).some(blocks);
   }
 
-  function blocksVehicle(body: Footprint) {
-    const { x, z, yaw, halfWidth, halfLength } = body;
+  function vehicleContact(body: VehicleFootprint, firstHit = false): Contact | undefined {
+    const { x, z, yaw, halfWidth, halfLength, bottom, top } = body;
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     const extentX = halfWidth * Math.abs(cos) + halfLength * Math.abs(sin);
     const extentZ = halfWidth * Math.abs(sin) + halfLength * Math.abs(cos);
-    vehicleBox.min.set(-halfWidth, townGround + .215, -halfLength);
-    vehicleBox.max.set(halfWidth, townGround + 1.48, halfLength);
     carCandidates.clear();
     for (let col = Math.floor((x - extentX) / cellSize); col <= Math.floor((x + extentX) / cellSize); col++) {
       for (let row = Math.floor((z - extentZ) / cellSize); row <= Math.floor((z + extentZ) / cellSize); row++) {
@@ -241,23 +289,72 @@ export function createWalkWorld() {
       }
     }
     for (const door of doors) carCandidates.add(door);
+    let contact: Contact | undefined;
     for (const surface of carCandidates) {
       const { min, max } = surface.bounds;
-      if (max.y <= vehicleBox.min.y || min.y >= vehicleBox.max.y || max.x < x - extentX || min.x > x + extentX || max.z < z - extentZ || min.z > z + extentZ) continue;
+      if (max.y <= bottom || min.y >= top || max.x < x - extentX || min.x > x + extentX || max.z < z - extentZ || min.z > z + extentZ) continue;
       if (someTriangle(surface, () => {
-        for (const axis of ['a', 'b', 'c'] as const) {
-          const vertex = triangle[axis];
+        const { a, b, c } = triangle;
+        if (Math.max(a.y, b.y, c.y) <= bottom || Math.min(a.y, b.y, c.y) >= top) return false;
+        polygon[0].copy(a);
+        polygon[1].copy(b);
+        polygon[2].copy(c);
+        const count = clipHeight(clipped, clipHeight(polygon, 3, clipped, bottom, true), polygon, top, false);
+        for (let i = 0; i < count; i++) {
+          const vertex = polygon[i];
           const dx = vertex.x - x, dz = vertex.z - z;
-          vehicleTriangle[axis].set(dx * cos - dz * sin, vertex.y, dx * sin + dz * cos);
+          vertex.set(dx * cos - dz * sin, 0, dx * sin + dz * cos);
         }
-        return vehicleBox.intersectsTriangle(vehicleTriangle);
-      })) return true;
+        let depth = Infinity, nx = 0, nz = 0;
+        // SAT between the chassis rectangle and the height-clipped triangle, in chassis space.
+        for (let i = -2; i < count; i++) {
+          let ax = Number(i === -2), az = Number(i === -1);
+          if (i >= 0) {
+            const a = polygon[i], b = polygon[(i + 1) % count];
+            const length = Math.hypot(b.x - a.x, b.z - a.z);
+            if (length < .00001) continue;
+            ax = (b.z - a.z) / length;
+            az = (a.x - b.x) / length;
+          }
+          let lo = Infinity, hi = -Infinity;
+          for (let j = 0; j < count; j++) {
+            const projection = polygon[j].x * ax + polygon[j].z * az;
+            lo = Math.min(lo, projection);
+            hi = Math.max(hi, projection);
+          }
+          const reach = Math.abs(ax) * halfWidth + Math.abs(az) * halfLength;
+          const negative = reach - lo, positive = hi + reach;
+          const overlap = Math.min(negative, positive);
+          if (overlap <= 0) return false;
+          if (overlap >= depth) continue;
+          depth = overlap;
+          nx = positive < negative ? ax : -ax;
+          nz = positive < negative ? az : -az;
+        }
+        if (!contact || depth > contact.depth) {
+          // Use a point on the chassis face nearest the obstacle, rather than its center of mass.
+          let tangentLo = Infinity, tangentHi = -Infinity;
+          for (let j = 0; j < count; j++) {
+            const projection = polygon[j].x * nz - polygon[j].z * nx;
+            tangentLo = Math.min(tangentLo, projection);
+            tangentHi = Math.max(tangentHi, projection);
+          }
+          const offset = T.MathUtils.clamp(0, tangentLo, tangentHi);
+          const distance = Math.abs(nx) * halfWidth + Math.abs(nz) * halfLength - depth / 2;
+          const px = -distance * nx + offset * nz, pz = -distance * nz - offset * nx;
+          contact = { nx: nx * cos + nz * sin, nz: nz * cos - nx * sin, depth, material: surface.material,
+            point: { x: x + px * cos + pz * sin, z: z + pz * cos - px * sin } };
+        }
+        return firstHit;
+      })) break;
     }
-    return false;
+    return contact;
   }
 
   return {
-    add, trackDoor, ground, blocksBody, blocksCamera, blocksVehicle,
+    add, trackDoor, ground, terrain, obstaclesNear, blocksBody, blocksCamera, vehicleContact,
+    push(x: number, y: number, z: number, radius: number, dx: number, dz: number) { extra?.push?.(x, y, z, radius, dx, dz); },
+    blocksVehicle(body: VehicleFootprint) { return !!vehicleContact(body, true); },
     setExtraCollision(collision: typeof extra) { extra = collision; },
   };
 }
