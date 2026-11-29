@@ -138,8 +138,8 @@ function windowAt(group: T.Group, m: Materials, x: number, y: number, z: number,
       const px = x - wGlass / 2 + paneW * (col + .5);
       const py = y - hGlass / 2 + paneH * (row + .5);
       const tone = new T.Color(pane).multiplyScalar(.92 + row / rows * .22 + col * .03);
-      box(group, 'Glazing', [paneW - .011, paneH - .013, .016], [px, py, zFrame - .028], m.glass, tone, .005);
-      box(group, 'Soft curtain reflection', [paneW * .16, paneH * .91, .004], [px - paneW * .28, py, zFrame - .016], m.glass, tone.clone().multiplyScalar(1.10), .002);
+      box(group, 'Glazing', [paneW - .011, paneH - .013, .016], [px, py, zFrame - .028], m.dwelling, tone, .005);
+      box(group, 'Soft curtain reflection', [paneW * .16, paneH * .91, .004], [px - paneW * .28, py, zFrame - .016], m.dwelling, tone.clone().multiplyScalar(1.10), .002);
     }
   }
   for (let col = 1; col < columns; col++) {

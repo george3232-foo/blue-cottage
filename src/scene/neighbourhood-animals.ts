@@ -40,7 +40,9 @@ export function cat(parent: T.Group, m: Materials, anim: Motion[], at: XYZ, asle
   for (let i = 0; i < 3; i++) pebble(parent, 'Ginger tabby forehead marking', [.020, .063, .021], [(i - 1) * .05, y + .141, z + .109], m.fur, 0xa76c47).rotation.x = -.53;
   const tail = fixture(parent, 'Animated curled tail', [0, .15, -.24]);
   tube(tail, 'Curled cat tail', asleep ? [[0, 0, 0], [-.265, -.015, -.02], [-.32, -.002, .184], [-.19, .026, .365]] : [[0, 0, 0], [-.24, -.018, -.11], [-.39, .13, -.12], [-.27, .28, -.08]], .058, m.fur, tint);
-  anim.push({ at: new T.Vector3(...at), update(time) { tail.rotation.y = Math.sin(time * 1.38) * (asleep ? .093 : .29); } });
+  anim.push({ at: new T.Vector3(...at), update(time, activity = 1) {
+    tail.rotation.y = Math.sin(time * 1.38) * (asleep ? .093 : .29) * activity;
+  } });
   return tail;
 }
 
@@ -62,7 +64,9 @@ export function dog(parent: T.Group, m: Materials, anim: Motion[], at: XYZ) {
   const tail = fixture(parent, 'Raised wagging dog tail', [0, .43, -.344]);
   tube(tail, 'Upturned tail with cream tip', [[0, 0, 0], [.045, .135, -.09], [.042, .269, -.095], [.02, .337, -.035]], .060, m.fur, tan);
   pebble(tail, 'Corgi tail tip', [.061, .071, .061], [.02, .329, -.045], m.fur, milk);
-  anim.push({ at: new T.Vector3(...at), update(time) { tail.rotation.z = Math.sin(time * 6.4) * .40; } });
+  anim.push({ at: new T.Vector3(...at), update(time, activity = 1) {
+    tail.rotation.z = Math.sin(time * 6.4) * .40 * activity;
+  } });
   return tail;
 }
 

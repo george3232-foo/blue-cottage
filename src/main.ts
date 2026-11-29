@@ -2,6 +2,7 @@ import './style.css';
 import { mountViewer, type ViewMode, type ViewPreset } from './scene/viewer';
 import type { DoorId, ScenePart } from './scene/cottage';
 import type { WalkInput } from './scene/town-walk';
+import { mountEnvironmentHud } from './environment-hud';
 
 function element<T extends HTMLElement>(id: string) {
   return document.getElementById(id) as T;
@@ -42,6 +43,8 @@ const exitWalk = element<HTMLButtonElement>('walk-exit');
 const walkPad = element('walk-pad');
 const explorationUi = element('exploration-ui');
 const explorationStatus = element('exploration-status');
+const environmentHud = element('environment-hud');
+const environmentDialog = element<HTMLDialogElement>('environment-dialog');
 const interact = element<HTMLButtonElement>('interact-button');
 const interactLabel = interact.querySelector('span')!;
 const onFootHint = element('on-foot-hint');
@@ -88,6 +91,7 @@ function fillInspector(part?: ScenePart) {
 
 requestAnimationFrame(() => {
   try {
+    let showEnvironment: ReturnType<typeof mountEnvironmentHud> | undefined;
     const viewer = mountViewer(host, stage, {
       selection(part) {
         fillInspector(part);
@@ -101,6 +105,8 @@ requestAnimationFrame(() => {
         stage.dataset.walking = String(walking);
         element('district-picker').hidden = element('orbit-guide').hidden = walking;
         exitWalk.hidden = walkPad.hidden = explorationUi.hidden = element('walk-guide').hidden = !walking;
+        environmentHud.hidden = !walking;
+        if (!walking && environmentDialog.open) environmentDialog.close();
         element('view-label').textContent = exploded ? 'Exploded view' : viewLabels[mode];
         district.value = Array.from(district.options).some(option => option.value === mode) ? mode : 'town';
       },
@@ -116,8 +122,13 @@ requestAnimationFrame(() => {
         interactLabel.textContent = action;
         explorationStatus.textContent = status;
       },
+      environment: state => showEnvironment?.(state),
     });
+    showEnvironment = mountEnvironmentHud(viewer.environment, viewer.unlockEnvironmentAudio);
     const canvas = host.querySelector('canvas')!;
+    environmentDialog.addEventListener('close', () => {
+      if (walking) canvas.focus({ preventScroll: true });
+    });
     load.hidden = true;
     for (const [preset, button] of viewButtons) button.onclick = () => viewer.setView(preset);
     walk.onclick = exitWalk.onclick = viewer.toggleWalk;
@@ -175,7 +186,8 @@ requestAnimationFrame(() => {
       Escape: () => { if (walking) viewer.toggleWalk(); else fillInspector(); },
     };
     document.addEventListener('keydown', event => {
-      if (dialog.open || event.target === district || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (dialog.open || environmentDialog.open || event.target === environmentHud || event.target === district ||
+          event.ctrlKey || event.metaKey || event.altKey) return;
       const key = event.key.toLowerCase();
       if (walking && key === 'f') {
         event.preventDefault();

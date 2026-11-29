@@ -3,6 +3,7 @@ import { atChunk, keyOf, type ChunkPlan, type ParkingSpace } from './city-layout
 import { random } from './geometry';
 import { angleDelta, type Handling, type VehicleState } from './vehicle-physics';
 import { emergency, fleet, trafficVehicle, type FleetStyle } from './vehicle-catalog';
+import { roadTraction, type EnvironmentState } from './environment-state';
 import { laneOffset, lanePose, projection, roadCurve, roadGraph, signalColors, type Lane, type Point, type RoadCurve, type RoadPose } from './traffic-roads';
 
 export type FleetSpec = RoadPose & { id: string; style: FleetStyle; color: number; plate: string; label: string };
@@ -52,6 +53,9 @@ const rangeSquared = (p: Point, q: Point) => (p.x-q.x)**2 + (p.z-q.z)**2;
 const turnOf = (a: Lane, b: Lane) => Math.sign(angleDelta(a.yaw,b.yaw));
 
 export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobile: boolean) {
+  let environment: EnvironmentState | undefined;
+  let pace = 1;
+  let headway = .25;
   const rand = random(67739);
   let graph = roadGraph(new Map());
   let plans: ReadonlyMap<string, ChunkPlan> = new Map();
@@ -140,13 +144,14 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
       }
       else parked++;
     }
-    const hour = trafficHour(seconds);
+    const hour = environment?.hour ?? trafficHour(seconds);
     const rush = (hour >= 7 && hour < 10.5) || (hour >= 16 && hour < 19);
     const night = hour > 21 || hour < 6;
     const { col,row } = atChunk(player.x,player.z);
     const district = plans.get(keyOf(col,row))?.district ?? 0;
     const density = Math.min(1,graph.lanes.size/66);
-    const target = Math.round((mobile ? 20 : 35) * quality * density * (rush ? 1 : night ? .58 : .84) * (district === 1 ? 1.09 : 1));
+    const target = Math.round((mobile ? 20 : 35) * quality * density * (rush ? 1 : night ? district === 1 ? .67 : .47 : .84)
+      * (district === 1 ? 1.09 : 1) * (.72 + .28 * (environment?.activity ?? 1)));
     const parkingTarget = Math.round((mobile ? 10 : 17)*quality);
     const inRange = (p: Point, min: number, max: number) => rangeSquared(p,player) >= min*min && rangeSquared(p,player) <= max*max;
     if (rolling < target) {
@@ -161,6 +166,7 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
         const min = rolling < 5 ? 18 : concentrate ? ahead ? 39 : 26 : ahead ? 62 : 34;
         if (!inRange(pose,min,concentrate ? 76 : 142)) continue;
         const profile = trafficVehicle(rand,lane.from.plan.district,rush);
+        if (night && rand() < .24) Object.assign(profile, { style: 'taxi', color: 0xebad15, label: fleet.taxi.label });
         if (fleet[profile.style].length > 5.9 && (!lane.horizontal || s < 5 || lane.length-s < 7)) continue;
         const spec = { ...profile, ...pose, id:`traffic:${++serial}` };
         const actor = api.spawn(spec);
@@ -265,7 +271,8 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
     const state = actor.state;
     const change = target-state.speed*gear;
     actor.signals.brake = (change < -.35 && Math.abs(state.speed) > .12) || target < .3;
-    state.speed += gear*MathUtils.clamp(change,-actor.handling.brake*.78*dt,actor.handling.acceleration*.70*dt);
+    const grip = roadTraction(environment, actor.handling.mass, actor.handling.grip);
+    state.speed += gear*MathUtils.clamp(change,-actor.handling.brake*.78*grip*dt,actor.handling.acceleration*.70*grip*dt);
   }
 
   function move(actor: T, pose: RoadPose, distance: number, dt: number) {
@@ -285,7 +292,7 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
 
   function driveTrip(actor: T, driver: Driver, dt: number) {
     const trip = driver.trip!;
-    const speed = trip.junction ? Math.min(5.8,4.3 + actor.handling.grip) : trip.reverse ? 1.85 : 3.45;
+    const speed = (trip.junction ? Math.min(5.8,4.3 + actor.handling.grip) : trip.reverse ? 1.85 : 3.45) * pace;
     const remaining = trip.curve.length-trip.distance;
     const gear = trip.reverse ? -1 : 1;
     driveSpeed(actor,trip.parkedAt || trip.reverse ? Math.min(speed,Math.sqrt(Math.max(0,2*4.2*remaining))) : speed,dt,gear);
@@ -377,7 +384,8 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
     const lane = driver.lane!;
     const state = actor.state;
     const remaining = lane.length-driver.s;
-    let speed = Math.min(lane.limit*driver.cruise *(actor.signals.priority ? 1.21 : 1),actor.handling.topSpeed*.92);
+    const grip = roadTraction(environment, actor.handling.mass, actor.handling.grip);
+    let speed = Math.min(lane.limit*driver.cruise *(actor.signals.priority ? 1.21 : 1),actor.handling.topSpeed*.92) * pace;
     const nearJunction = remaining < 15+actor.halfLength;
     if (nearJunction && !driver.next) driver.next = chooseTurn(driver,actor,player);
     const next = driver.next;
@@ -406,14 +414,14 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
       }
     }
     if (lead) {
-      const wanted = Math.max(0,gap-.48-state.speed*.25);
+      const wanted = Math.max(0,gap-.48-state.speed*headway);
       const ahead = Math.max(0,lead.state.speed*Math.cos(angleDelta(state.yaw,lead.state.yaw)));
-      speed = Math.min(speed,Math.sqrt(ahead**2 + 2*actor.handling.brake*.63*wanted));
+      speed = Math.min(speed,Math.sqrt(ahead**2 + 2*actor.handling.brake*.63*grip*wanted));
     }
 
     let blocked = !!lead && hardStop>7 && state.speed < .85;
-    const freeSpeed = Math.min(lane.limit*driver.cruise*(actor.signals.priority ? 1.21 : 1), actor.handling.topSpeed);
-    if (lead && driver.passing <= seconds && driver.offset > -.2 && canPass(actor,driver,lane,freeSpeed,lead,gap))
+    const freeSpeed = Math.min(lane.limit*driver.cruise*(actor.signals.priority ? 1.21 : 1), actor.handling.topSpeed) * pace;
+    if (pace > .83 && lead && driver.passing <= seconds && driver.offset > -.2 && canPass(actor,driver,lane,freeSpeed,lead,gap))
       driver.passing = seconds+5.5;
     let offset = driver.passing > seconds && remaining > 8 ? -2*laneOffset : 0;
     if (offset === 0 && driver.offset < -.35 && !freeAhead(actor,lane,driver.s-actor.halfLength,actor.halfLength*2+3)) {
@@ -452,7 +460,7 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
       if (pullAt-driver.s < 8) speed=Math.min(speed,3.7);
     }
     if (hasRightOfWay && turn) speed=Math.min(speed,5.8);
-    if (hardStop !== Infinity) speed=Math.min(speed,Math.sqrt(Math.max(0,2*actor.handling.brake*.59*(hardStop-.06))));
+    if (hardStop !== Infinity) speed=Math.min(speed,Math.sqrt(Math.max(0,2*actor.handling.brake*.59*grip*(hardStop-.06))));
     driveSpeed(actor,speed,dt);
     actor.signals.indicator = nearJunction ? turn : offset < -1 ? -1 : pullAt < Infinity ? 1 : 0;
     const ds = Math.min(state.speed*dt,remaining,hardStop);
@@ -483,7 +491,10 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
     }
   }
 
-  function update(dt: number, clock: number, player: Point, forward: Point, quality: number) {
+  function update(dt: number, clock: number, player: Point, forward: Point, quality: number, state?: EnvironmentState) {
+    environment = state;
+    pace = state ? .48 + state.visibility * .35 + state.traction * .17 : 1;
+    headway = state ? .25 + (1 - state.visibility) * .75 + (1 - state.traction) * .48 : .25;
     seconds = clock;
     elapsed = Math.min(.10, elapsed + dt);
     let changed = false;

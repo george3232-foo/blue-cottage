@@ -39,6 +39,10 @@
           </select>
         </label>
         <button id="walk-exit" class="walk-exit" type="button" hidden>Exit walk <kbd>Esc</kbd></button>
+        <button id="environment-hud" class="environment-hud" type="button" aria-haspopup="dialog" aria-label="Open environment settings" hidden>
+          <span id="environment-icon" class="environment-icon" aria-hidden="true">⛅</span>
+          <span><strong id="environment-time">14:00 · 23 °C</strong><small id="environment-summary">Summer · Partly cloudy</small></span>
+        </button>
         <div id="exploration-ui" class="exploration-ui" hidden>
           <p id="exploration-status"></p>
           <button id="interact-button" type="button" hidden><span></span> <kbd>F</kbd></button>
@@ -108,6 +112,31 @@
         </div>
       </footer>
     </main>
+
+    <dialog id="environment-dialog" aria-labelledby="environment-title">
+      <div class="dialog-head">
+        <div><p class="kicker">Walk mode</p><h2 id="environment-title">Environment</h2></div>
+        <form method="dialog"><button class="icon-button" type="submit" aria-label="Close environment settings">×</button></form>
+      </div>
+      <div class="environment-fields">
+        <label class="environment-toggle"><input id="environment-paused" type="checkbox"> Pause world clock</label>
+        <label>Time of day <output for="environment-hour" id="environment-hour-value"></output>
+          <input id="environment-hour" type="range" min="0" max="1439" step="1" value="840">
+        </label>
+        <label>Clock speed
+          <select id="environment-speed"><option value="0.25">¼×</option><option value="1">1× · 16 min/day</option><option value="4">4×</option><option value="16">16×</option><option value="64">64× · 15 sec/day</option></select>
+        </label>
+        <label>Season <select id="environment-season"></select></label>
+        <label class="environment-toggle"><input id="environment-automatic" type="checkbox" checked> Automatic weather</label>
+        <label>Weather <select id="environment-weather"></select></label>
+        <label>Weather transition
+          <select id="environment-transition"><option value="0.5">Gentle</option><option value="1">Normal</option><option value="3">Fast</option></select>
+        </label>
+        <label class="environment-toggle"><input id="environment-effects" type="checkbox" checked> Moving weather effects</label>
+        <label class="environment-toggle"><input id="environment-sound" type="checkbox" checked> Environment audio</label>
+      </div>
+      <div class="dialog-foot"><span>Weather continues while the clock is paused.</span><button id="environment-reset" type="button" class="detail-action">Reset environment</button></div>
+    </dialog>
 
     <dialog id="reference-dialog" aria-labelledby="reference-title">
       <div class="dialog-head"><div><p class="kicker">Source artwork</p><h2 id="reference-title">Reference images</h2></div><form method="dialog"><button class="icon-button" type="submit" aria-label="Close reference">×</button></form></div>

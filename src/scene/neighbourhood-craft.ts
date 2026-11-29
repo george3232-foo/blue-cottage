@@ -104,9 +104,9 @@ export function daisies(container: T.Group, m: Materials, at: XYZ, spread: XYZ, 
     const tint = colors[i % colors.length];
     for (let j = 0; j < 4; j++) {
       const angle = j * Math.PI / 2 + i;
-      pebble(parent, 'Pressed flower petal', [radius, radius * .42, radius * .69], [center[0] + Math.cos(angle) * radius * .72, center[1], z + Math.sin(angle) * radius * .72], m.tile, tint).rotation.y = -angle;
+      pebble(parent, 'Pressed flower petal', [radius, radius * .42, radius * .69], [center[0] + Math.cos(angle) * radius * .72, center[1], z + Math.sin(angle) * radius * .72], m.blossom, tint).rotation.y = -angle;
     }
-    pebble(parent, 'Golden flower eye', [radius * .51, radius * .41, radius * .51], [center[0], center[1] + .021, z], m.plain, 0xebad4e);
+    pebble(parent, 'Golden flower eye', [radius * .51, radius * .41, radius * .51], [center[0], center[1] + .021, z], m.blossom, 0xebad4e);
   }
 }
 

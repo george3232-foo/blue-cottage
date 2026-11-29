@@ -96,14 +96,23 @@ export function makeMaterials() {
     name, color: 0xffffff, vertexColors: true, roughness, metalness, bumpScale,
     ...(finish && maps(finish, name.length * 173)),
   });
+  const stone = material('stone and brick', .96, 'mineral', .009);
+  const alternate = (base: T.MeshStandardMaterial, name: string) => Object.assign(base.clone(), { name });
+  const glass = material('window glass', .29);
   return {
     wood: material('painted wood', .89, 'board', .008),
     bark: material('bark', .98, 'bark', .015),
     tile: material('terracotta', .90, 'clay', .009),
     leaves: material('foliage', .98, 'leaf', .0048),
-    stone: material('stone and brick', .96, 'mineral', .009),
+    stone,
+    road: alternate(stone, 'asphalt'),
     copper: material('copper', .71, 'copper', .004, .13),
-    glass: material('window glass', .29),
+    glass,
+    dwelling: alternate(glass, 'residential glazing'),
+    shopGlass: [alternate(glass, 'early shop glazing'), alternate(glass, 'daytime shop glazing'), alternate(glass, 'late shop glazing')],
+    lantern: material('lantern glass', .38),
+    blossom: material('seasonal flowers', .82),
+    festive: material('seasonal decorations', .46),
     iron: material('painted metal', .57, 'mineral', .008, .16),
     fur: material('fur', .98, 'fur', .019),
     plain: material('small fittings', .75),

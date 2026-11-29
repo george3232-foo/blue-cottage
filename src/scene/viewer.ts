@@ -15,7 +15,13 @@ import { createWorldObjects } from './world-objects';
 import type { PedestrianSpace } from './pedestrian-impact';
 import { createImpactEffects } from './impact-effects';
 import { townGround } from './neighbourhood-streets';
-import { bakeProceduralSky, skyHorizon } from './procedural-sky';
+import { createDynamicSky } from './procedural-sky';
+import { createEnvironmentState, smooth, type EnvironmentState } from './environment-state';
+import { createEnvironmentLighting } from './environment-lighting';
+import { createEnvironmentSurfaces } from './environment-surfaces';
+import { createEnvironmentParticles } from './environment-particles';
+import { createEnvironmentAudio } from './environment-audio';
+import { createSeasonalDecor } from './environment-decor';
 
 function view(target: XYZ, offset: XYZ, span: [number, number]) {
   return { target: point(target), position: point(target).add(point(offset)), span };
@@ -51,6 +57,7 @@ type ViewerCallbacks = {
   selection: (part?: ScenePart) => void;
   view: (mode: ViewMode, exploded: boolean) => void;
   explore: (driving: boolean, action: string, status: string) => void;
+  environment?: (state: EnvironmentState) => void;
 };
 
 function lightScene(scene: T.Scene, mobile: boolean) {
@@ -77,7 +84,17 @@ function lightScene(scene: T.Scene, mobile: boolean) {
   westLight.position.set(-5.2, 7.2, 6.6);
   scene.add(westLight);
   const direction = sun.position.clone().sub(sun.target.position).normalize();
+  const projected = new T.Vector3(), lastShadow = new T.Vector3();
+  const daylightColor = new T.Color(0xe8f4ff), moonColor = new T.Color(0x8fafff);
+  const clayBounce = new T.Color(0x978d87), nightBounce = new T.Color(0x5b6b91);
+  let shadowAt = -1;
   function setup(town: boolean, walking = false) {
+    bounce.color.copy(daylightColor);
+    bounce.groundColor.copy(clayBounce);
+    fill.color.setHex(0xb7ddff);
+    fill.position.set(8, 6, 6);
+    sun.color.setHex(0xffdfb9);
+    sun.castShadow = true;
     bounce.intensity = town ? 1.48 : 1.78;
     sun.intensity = town ? 3.60 : 4.02;
     fill.intensity = town ? .46 : .70;
@@ -97,15 +114,36 @@ function lightScene(scene: T.Scene, mobile: boolean) {
       shadow.normalBias = .029;
     }
     shadow.camera.updateProjectionMatrix();
+    lastShadow.setScalar(0);
   }
-  function follow(x: number, z: number) {
+  function follow(x: number, z: number, state: EnvironmentState, warm: T.Color, flash: number) {
     const nextX = Math.round(x / 12) * 12, nextZ = Math.round(z / 12) * 12;
-    if (sun.target.position.x === nextX && sun.target.position.z === nextZ) return false;
-    sun.target.position.set(nextX, 1, nextZ);
-    sun.position.copy(sun.target.position).addScaledVector(direction, 65);
-    return true;
+    const { daylight, sunY, climate } = state;
+    const direct = smooth(-.025, .22, sunY);
+    sun.intensity = direct * 3.62 * (1 - .83 * climate.cloud ** 1.8) * (1 - climate.fog * .63);
+    sun.color.copy(warm);
+    bounce.color.copy(moonColor).lerp(daylightColor, daylight);
+    bounce.groundColor.copy(nightBounce).lerp(clayBounce, daylight);
+    bounce.intensity = .48 + daylight * (1.12 - climate.rain * .31 - climate.storm * .15) + flash * 2.5;
+    fill.color.setHex(0xaabfff);
+    fill.intensity = (.25 + state.darkness * .45) * (1 - climate.cloud * .58) + flash * 1.35;
+    fill.position.set(-state.sunX * 8, Math.max(2.5, -sunY * 9), -state.sunZ * 8);
+    rim.intensity = daylight * .36;
+    const casts = sun.intensity > .04;
+    const changed = sun.castShadow !== casts;
+    sun.castShadow = casts;
+    projected.set(state.sunX, Math.max(.048, sunY), state.sunZ).normalize();
+    const moved = sun.target.position.x !== nextX || sun.target.position.z !== nextZ;
+    if (moved || changed || lastShadow.distanceToSquared(projected) > .000006 && state.age - shadowAt > (mobile ? .17 : .10)) {
+      sun.target.position.set(nextX, 1, nextZ);
+      sun.position.copy(sun.target.position).addScaledVector(projected, 65);
+      lastShadow.copy(projected);
+      shadowAt = state.age;
+      return casts || changed;
+    }
+    return false;
   }
-  return { setup, follow, direction };
+  return { setup, follow };
 }
 
 export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: ViewerCallbacks) {
@@ -124,6 +162,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   canvas.setAttribute('aria-label', orbitLabel);
   canvas.tabIndex = 0;
   host.appendChild(canvas);
+  const townPixelRatio = () => Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.5);
 
   const scene = new T.Scene();
   const lighting = lightScene(scene, mobile);
@@ -131,11 +170,33 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   const props = createWorldObjects(mobile);
   const effects = createImpactEffects(mobile);
   const model = createCottage(walkWorld);
+  const environment = createEnvironmentState();
+  const grade = createEnvironmentLighting(scene, mobile);
+  const surfaces = createEnvironmentSurfaces(model.materials);
+  const ambient = createEnvironmentAudio();
+  const sky = createDynamicSky(mobile);
   const neighbourhood = createNeighbourhood(model.materials, walkWorld);
+  const seasonalDecor = createSeasonalDecor(neighbourhood.root, model.materials);
   const openWorld = createOpenWorld(model.materials, [neighbourhood.fountain], props);
   const crossings = createCityCrossings(model.materials, openWorld.origin, mobile);
   const terrain = (x: number, z: number) => openWorld.terrain(x, z) ?? walkWorld.terrain(x, z);
+  const precipitation = createEnvironmentParticles(mobile, terrain);
+  const hubLamps: T.Vector3[] = [];
+  const insects: T.Object3D[] = [];
+  for (const root of [neighbourhood.root, model.root]) {
+    root.updateMatrixWorld(true);
+    root.traverse(node => {
+      if (typeof node.userData.lantern === 'number')
+        hubLamps.push(node.localToWorld(new T.Vector3(0, node.userData.lantern, 0)));
+      if (node.name === 'Butterfly over the garden') insects.push(node);
+    });
+  }
+  function* lanterns() {
+    if (model.root.visible) yield* hubLamps;
+    yield* openWorld.lanterns();
+  }
   const vehicles = createTownVehicles(walkWorld, neighbourhood.vehicles, chunkKey, {
+    surfaces, tire: precipitation.tire,
     contact(body, firstHit) {
       const world = openWorld.vehicleContact(body, firstHit);
       if (world && firstHit) return world;
@@ -199,19 +260,19 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   });
   vehicles.updateVisibility(false);
   scene.add(model.root, neighbourhood.root, walker.root, openWorld.root, vehicles.root, effects.mesh);
+  scene.add(sky.mesh, precipitation.group);
   for (const { group, id, spec } of neighbourhood.props) props.register(group, id, spec);
   props.setScenery((x, z, reach) => [...openWorld.obstaclesNear(x, z, reach), ...walkWorld.obstaclesNear(x, z, reach)],
     (x, z) => terrain(x, z).height);
   openWorld.root.add(crossings.root);
   const townFog = new T.Color(0x86bbcf);
   const fog = new T.Fog(townFog, 133, 234);
-  let sky: T.WebGLCubeRenderTarget | undefined;
   let town = true;
   model.backdrop.visible = false;
   lighting.setup(town);
   scene.fog = fog;
   stage.dataset.scene = 'town';
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.5));
+  renderer.setPixelRatio(townPixelRatio());
   const renderDepthOfField = createDepthOfField(renderer, mobile);
   const focusRing = document.createElement('span');
   focusRing.className = 'focus-ring';
@@ -326,11 +387,14 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
 
   function paint() {
     const walking = mode === 'walk';
-    scene.background = walking ? (sky ??= bakeProceduralSky(renderer, lighting.direction, mobile)).texture : null;
+    sky.mesh.visible = walking;
     if (walking) {
-      fog.color.copy(skyHorizon);
-      fog.near = 45;
-      fog.far = 122;
+      grade.fog(fog, environment.state);
+      // Geometry beyond the opaque fog contributes no color to the view.
+      if (walker.camera.far !== fog.far + 2) {
+        walker.camera.far = fog.far + 2;
+        walker.camera.updateProjectionMatrix();
+      }
     } else if (town) {
       // Orthographic views use different orbit radii; offset the fog so district views keep the same color.
       const radius = camera.position.distanceTo(controls.target);
@@ -375,7 +439,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     scene.fog = town ? fog : null;
     stage.dataset.scene = town ? 'town' : 'reference';
     lighting.setup(town);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, town ? (mobile ? 1.25 : 1.5) : (mobile ? 1.6 : 1.8)));
+    renderer.setPixelRatio(town ? townPixelRatio() : Math.min(window.devicePixelRatio, mobile ? 1.6 : 1.8));
     renderer.shadowMap.needsUpdate = true;
   }
 
@@ -405,8 +469,14 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       openWorld.root.visible = false;
       props.show(false);
       effects.mesh.visible = false;
+      precipitation.group.visible = false;
+      seasonalDecor.root.visible = false;
+      grade.show(false);
+      surfaces.update(environment.state, false, false, openWorld.origin, 0, grade.horizon);
+      for (const insect of insects) insect.visible = true;
       vehicles.updateVisibility(false);
       lighting.setup(town);
+      renderer.setPixelRatio(townPixelRatio());
       renderer.shadowMap.needsUpdate = true;
       controls.enabled = true;
       canvas.setAttribute('aria-label', orbitLabel);
@@ -442,6 +512,9 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     controls.enabled = false;
     mode = 'walk';
     vehicles.unlockSound();
+    if (environment.options.sound) ambient.unlock();
+    grade.show(true);
+    seasonalDecor.root.visible = true;
     openWorld.root.visible = true;
     props.show(true);
     void props.prepare().catch(error => console.warn('Movable scenery physics could not load', error));
@@ -667,8 +740,6 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
 
   canvas.addEventListener('blur', clearWalkInput);
   canvas.addEventListener('webglcontextrestored', () => {
-    sky?.dispose();
-    sky = undefined;
     renderer.shadowMap.needsUpdate = needsRender = true;
   });
   window.addEventListener('blur', clearWalkInput);
@@ -686,6 +757,11 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   let previousMotion = 0;
   let averageFrame = 1/60;
   let trafficQuality = 1;
+  let resolutionScale = 1;
+  let resolutionAt = 0;
+  let environmentHudAt = 0;
+  let lastStrike = 0;
+  let thunderAt = Infinity;
   const positionOnScreen = new T.Vector3();
   const travelDirection = new T.Vector3();
   renderer.setAnimationLoop(now => {
@@ -717,31 +793,76 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       renderer.shadowMap.needsUpdate = needsRender = true;
     }
     const walking = mode === 'walk';
+    const { state, options } = environment;
+    environment.update(document.hidden ? 0 : Math.min(elapsed, .25));
     if (walking) {
       workOutside();
+      const origin = openWorld.origin;
       const { x, z } = walker.position;
       averageFrame = T.MathUtils.damp(averageFrame, Math.min(elapsed,.12), .56, delta);
       trafficQuality = T.MathUtils.damp(trafficQuality, T.MathUtils.clamp(.032/averageFrame,.63,1), .65, delta);
+      if (now >= resolutionAt) {
+        resolutionAt = now + 1600;
+        // Hysteresis keeps the render buffer from resizing repeatedly near a threshold.
+        if (averageFrame > .052) resolutionScale = .72;
+        else if (averageFrame > .037 && resolutionScale > .86) resolutionScale = .86;
+        else if (averageFrame < .027) resolutionScale = Math.min(1, resolutionScale + .14);
+        const ratio = townPixelRatio() * resolutionScale;
+        if (ratio !== renderer.getPixelRatio()) renderer.setPixelRatio(ratio);
+      }
       walker.camera.getWorldDirection(travelDirection);
+      const motion = options.effects && !reducedMotion.matches;
+      const flash = motion ? state.flash : 0;
+      grade.grade(state);
+      surfaces.update(state, true, motion, origin, grade.lamps, grade.horizon);
+      sky.update(state, grade.horizon, grade.zenith, grade.cloud, grade.warm, grade.twilight, flash, motion);
+      precipitation.update(state, delta, x, z, origin, motion, renderer.getPixelRatio(), trafficQuality);
       if (vehicles.update(delta, x, z, walker.driveInput(), reducedMotion.matches, travelDirection, trafficQuality,
-        walker.position.y, !walker.falling)) needsRender = true;
+        walker.position.y, !walker.falling, state)) needsRender = true;
       if (vehicles.updateEjected(delta, x, z, reducedMotion.matches, pedestrianSpace)) needsRender = true;
       if (walker.updateFall(delta, reducedMotion.matches, pedestrianSpace)) needsRender = true;
       const occupied = vehicles.occupied;
+      const oldX = walker.position.x, oldZ = walker.position.z;
       if (walker.update(delta, reducedMotion.matches, occupied?.state, occupied?.model.length)) needsRender = true;
-      if (crossings.update(traffic.nodes, x, z, traffic.time, delta, reducedMotion.matches, traffic.junctionFree, hazardAhead, pedestrianSpace)) needsRender = true;
+      if (crossings.update(traffic.nodes, x, z, traffic.time, delta, reducedMotion.matches, traffic.junctionFree, hazardAhead, pedestrianSpace, state)) needsRender = true;
       traffic.setCrossings(crossings.present);
-      if (lighting.follow(walker.position.x - openWorld.origin.x, walker.position.z - openWorld.origin.z)) renderer.shadowMap.needsUpdate = needsRender = true;
+      if (lighting.follow(walker.position.x - origin.x, walker.position.z - origin.z, state, grade.warm, flash)) renderer.shadowMap.needsUpdate = true;
+      grade.nearby(state, delta, x, z, origin, lanterns(), occupied && {
+        x: occupied.state.x, z: occupied.state.z, yaw: occupied.state.yaw,
+        y: .24 + occupied.model.height * .34 + occupied.rideHeight, length: occupied.model.length, lit: vehicles.headlights,
+      });
+      const foot = occupied || walker.falling || !delta ? 0 : Math.hypot(walker.position.x - oldX, walker.position.z - oldZ) / delta;
+      ambient.update(state, options.sound, travelDirection, Math.abs(occupied?.state.speed ?? 0), foot);
+      if (state.strike !== lastStrike) {
+        lastStrike = state.strike;
+        if (state.strikeDistance < 780) thunderAt = state.age + state.strikeDistance / 343;
+      }
+      if (state.age >= thunderAt) {
+        thunderAt = Infinity;
+        openWorld.reactToCrash(x, z, .24);
+        crossings.reactToCrash(x, z, .24, traffic.time);
+      }
       showExplorationStatus(now);
-      if (openWorld.updateActivities(x, z, now / 1000, delta, reducedMotion.matches, hazardAhead, pedestrianSpace)) needsRender = true;
+      if (openWorld.updateActivities(x, z, now / 1000, delta, reducedMotion.matches, hazardAhead, pedestrianSpace, state)) needsRender = true;
       if (effects.update(delta, openWorld.origin)) needsRender = true;
+      if (neighbourhood.root.visible) seasonalDecor.update(state, delta, motion);
+      if (now >= environmentHudAt) {
+        callbacks.environment?.(state);
+        environmentHudAt = now + 150;
+        for (const insect of insects) insect.visible = state.daylight > .42 && state.climate.rain < .26 && state.temperature > 8;
+      }
+      needsRender = true;
+    } else {
+      lastStrike = state.strike;
+      thunderAt = Infinity;
+      ambient.update(state, false, travelDirection, 0, 0);
     }
     if (neighbourhood.root.visible && !reducedMotion.matches && (walking || (!held && !flight && horizontal / camera.zoom < 63)) && now - previousMotion > 48) {
       previousMotion = now;
       for (const motion of neighbourhood.motions) {
         const p = positionOnScreen.copy(motion.at).add(neighbourhood.root.position).project(activeCamera());
         if (Math.abs(p.x) > 1.16 || Math.abs(p.y) > 1.16 || Math.abs(p.z) > 1) continue;
-        motion.update(now / 1000);
+        motion.update(now / 1000, walking ? state.activity : undefined);
         needsRender = true;
       }
     }
@@ -758,6 +879,8 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     toggleSound: vehicles.toggleSound,
     toggleLights: vehicles.toggleLights,
     horn: vehicles.horn,
+    environment,
+    unlockEnvironmentAudio: ambient.unlock,
     setWalkInput(source: string, input?: WalkInput) {
       if (mode === 'walk') walker.setInput(source, input);
     },

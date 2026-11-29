@@ -53,7 +53,7 @@ function asphalt(parent: T.Group, m: Materials, west: number, east: number, nort
   const geom = surfacePatch(1, 1, (u, v) => [T.MathUtils.lerp(west, east, u), -.132, T.MathUtils.lerp(south, north, v)]);
   const { uv, position } = geom.attributes;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i) / 5, -position.getZ(i) / 5);
-  mesh(parent, 'Laid asphalt with fine aggregate', geom, m.stone, [0, 0, 0], 0x696768);
+  mesh(parent, 'Laid asphalt with fine aggregate', geom, m.road, [0, 0, 0], 0x696768);
 }
 
 function marking(parent: T.Group, m: Materials, x: number, z: number, w: number, d: number, color = paint) {
@@ -153,12 +153,13 @@ export function buildStreets(parent: T.Group, m: Materials) {
 
 export function streetLamp(parent: T.Group, m: Materials, at: XYZ, height = 3.27, twin = false) {
   const g = fixture(parent, 'Cast iron street lantern', at);
+  g.userData.lantern = height + .14;
   cylinder(g, 'Octagonal lantern foot', .191, .164, .113, [0, .064, 0], m.iron, iron, 8);
   cylinder(g, 'Fluted pole base', .126, .085, .53, [0, .325, 0], m.iron, iron, 10);
   cylinder(g, 'Slender upright', .055, .041, height - .45, [0, (height + .45) / 2, 0], m.iron, iron, 12);
   for (const x of twin ? [-.44, .44] : [0]) {
     if (twin) tube(g, 'Curved double lantern arm', [[0, height - .38, 0], [x * .6, height - .31, 0], [x, height - .09, 0]], .042, m.iron, iron);
-    cylinder(g, 'Lantern amber glass', .12, .177, .405, [x, height + .14, 0], m.plain, 0xeac481, 6);
+    cylinder(g, 'Lantern amber glass', .12, .177, .405, [x, height + .14, 0], m.lantern, 0xeac481, 6);
     cylinder(g, 'Faceted lantern bonnet', .226, .073, .188, [x, height + .43, 0], m.iron, iron, 6);
     cylinder(g, 'Cast lamp foot', .083, .137, .112, [x, height - .09, 0], m.iron, iron, 6);
     for (let i = 0; i < 6; i++) {

@@ -52,6 +52,9 @@ function goods(parent: T.Group, m: Materials, trade: Trade, at: XYZ, row: number
 
 function display(parent: T.Group, m: Materials, trade: Trade, x: number, z: number, w: number, trim: number) {
   const bay = fixture(parent, 'Recessed shop window and its stock', [x, 0, z]);
+  const schedule = trade === 'bakery' || trade === 'corner' ? 0 : trade === 'restaurant' ? 2 : 1;
+  box(bay, 'Shop display lighting', [w * .82, .07, .24], [0, 2.83, -.26], m.shopGlass[schedule], 0xe4c3a1, .02);
+  box(bay, 'Warm interior back panel', [w * .89, 1.92, .028], [0, 1.68, -.93], m.shopGlass[schedule], 0x786156, .01);
   const pane = new T.Mesh(new T.PlaneGeometry(w - .10, 2.14), displayGlass);
   pane.name = 'Clear display glazing';
   pane.position.set(0, 1.79, .058);

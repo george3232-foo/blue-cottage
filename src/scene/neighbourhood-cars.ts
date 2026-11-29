@@ -2,7 +2,7 @@ import * as T from 'three';
 import { batch, box, ellipsoid, mesh, surfacePatch, type XYZ } from './geometry';
 import { bar, fixture } from './neighbourhood-craft';
 import { vehicleMark } from './vehicle-liveries';
-import { brightMetal, chrome, numberPlate, roadWheel, rubber, tireBlack, vehicleGlass, vehicleLamp, vehiclePaint } from './vehicle-parts';
+import { brightMetal, chrome, numberPlate, roadWheel, rubber, tireBlack, vehicleGlass, vehicleLamp, vehiclePaint, windshieldWipers } from './vehicle-parts';
 
 export type CarStyle = 'runabout' | 'towncar' | 'hatchback' | 'wagon' | 'delivery' | 'service';
 
@@ -208,14 +208,10 @@ function cabin(parent: T.Group, lower: CabinSection, upper: CabinSection, color:
     }
   }
 
-  for (const u of [.22, .58]) {
-    const wiper = (t: number, height: number): XYZ => {
-      const [x, y, z] = facePoint(0, u + t, height);
-      return [x, y, z + .013];
-    };
-    bar(parent, 'Windshield wiper arm', wiper(-.045, .135), wiper(.113, .27), .009, rubber, tireBlack);
-    bar(parent, 'Windshield wiper blade', wiper(.035, .23), wiper(.254, .285), .011, rubber, tireBlack);
-  }
+  windshieldWipers(parent, (u, v) => {
+    const [x, y, z] = facePoint(0, u, v);
+    return [x, y, z + .024];
+  });
 }
 
 function sideFittings(parent: T.Group, section: Profile, side: number, color: number, long: boolean) {

@@ -6,7 +6,7 @@ import { crate, umbrella } from './neighbourhood-shops';
 import { streetLamp, wasteBin } from './neighbourhood-streets';
 import type { PropSpec } from './world-objects';
 
-export type Motion = { at: T.Vector3; update: (time: number) => void };
+export type Motion = { at: T.Vector3; update: (time: number, activity?: number) => void };
 export const greens = [0x86a640, 0x6b913c, 0x9eac40, 0x597b39, 0x7a9b44];
 const petals = [0xda7a89, 0xede0b6, 0xe9b650, 0x9d82b2, 0xe48d73];
 

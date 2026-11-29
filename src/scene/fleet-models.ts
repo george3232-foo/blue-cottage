@@ -2,7 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { batch, box, cylinder, ellipsoid, mesh, surfacePatch, type XYZ } from './geometry';
 import { bar, fixture } from './neighbourhood-craft';
-import { axleDisc, brightMetal, chrome, numberPlate, rubber, tireBlack, vehicleGlass, vehicleLamp as lamp, vehiclePaint } from './vehicle-parts';
+import { axleDisc, brightMetal, chrome, numberPlate, rubber, tireBlack, vehicleGlass, vehicleLamp as lamp, vehiclePaint, windshieldWipers } from './vehicle-parts';
 import { emergency, fleet, referencePaint, type FleetStyle } from './vehicle-catalog';
 import { coachwork } from './vehicle-coachwork';
 import { buildFascia } from './vehicle-fascia';
@@ -715,8 +715,10 @@ function buildRoadVehicle(root: T.Group, style: FleetStyle) {
     for (const side of [-1,1]) box(cabin,'Padded door armrest',[.066,.096,.430],[side*flank*.88,cabinBase-.119,bonnet*end-.53],
       fabric,roadster ? 0x695041 : 0x4c4743,.027);
   }
-  bar(body, 'Wiper arm', [-flank*.84,cabinBase+.052,bonnet*end-.037], [-flank*.05,cabinBase+.127,bonnet*end-.12], .012, rubber, tireBlack);
-  bar(body, 'Wiper blade', [.07,cabinBase+.06,bonnet*end-.047], [flank*.73,cabinBase+.12,bonnet*end-.105], .010, rubber, tireBlack);
+  windshieldWipers(body, (u, v) => {
+    const [x, y, z] = shell.windshield(u * 2 - 1, v);
+    return [x, y, z + .024];
+  });
   if (roadster) {
     const windscreenFrame = [
       ...Array.from({length:7}, (_, index) => shell.windshield(-1,index/6)),

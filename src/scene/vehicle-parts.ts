@@ -32,6 +32,22 @@ export const vehicleGlass = new T.MeshPhysicalMaterial({ name: 'vehicle glazing'
 export const rubber = new T.MeshStandardMaterial({ name: 'rubber and plastic', vertexColors: true, roughness: .79 });
 export const brightMetal = new T.MeshStandardMaterial({ name: 'polished fittings', vertexColors: true, roughness: .28, metalness: .54, envMap: reflections, envMapIntensity: .69 });
 export const tireBlack = 0x26272a;
+
+export function windshieldWipers(parent: T.Group, surface: (u: number, v: number) => XYZ) {
+  const mount = new T.Group();
+  mount.name = 'Windshield wipers';
+  parent.add(mount);
+  for (const u of [.21, .55]) {
+    const pivot = new T.Group();
+    pivot.position.set(...surface(u, .08));
+    const at = (x: number, y: number) => new T.Vector3(...surface(u + x, y)).sub(pivot.position);
+    const along = at(.26, .14), high = at(0, .69);
+    pivot.userData.normal = along.clone().cross(high).normalize().toArray();
+    bar(pivot, 'Wiper arm', [0, 0, 0], at(.17, .12).toArray(), .010, rubber, tireBlack);
+    bar(pivot, 'Wiper blade', at(.092, .11).toArray(), along.toArray(), .012, rubber, tireBlack);
+    mount.add(pivot);
+  }
+}
 export const chrome = 0xbfc5c6;
 
 export function vehicleLamp(parent: T.Group, name: string, x: number, y: number, z: number, width: number, height: number,

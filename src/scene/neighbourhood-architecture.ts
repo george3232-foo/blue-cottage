@@ -10,12 +10,12 @@ export function panes(parent: T.Group, m: Materials, at: XYZ, w: number, h: numb
   if (style === 'arch') {
     relief(parent, 'Pressed arched surround', arch(w + .19, h + .10, h - w * .31), [x, y - h / 2 - .045, z], .09, .032, m.wood, trim);
     relief(parent, 'Recessed arched jamb', arch(w - .045, h - .067, h - w * .34), [x, y - h / 2 + .044, z + .10], .016, .014, m.wood, shadow);
-    relief(parent, 'Arched glass inset', arch(w - .17, h - .15, h - w * .34), [x, y - h / 2 + .077, z + .13], .014, .006, m.glass, glass);
+    relief(parent, 'Arched glass inset', arch(w - .17, h - .15, h - w * .34), [x, y - h / 2 + .077, z + .13], .014, .006, m.dwelling, glass);
   } else {
     box(parent, 'Window outer casing', [w + .17, h + .15, .138], [x, y, z + .045], m.wood, trim, .028);
     box(parent, 'Recessed window lining', [w, h, .054], [x, y, z + .113], m.wood, shadow, .015);
     for (const side of [-1, 1]) {
-      box(parent, 'Glazed sash light', [w * .436, h - .142, .022], [x + side * w * .236, y, z + .144], m.glass, side === -1 && warm ? 0xc99a6c : glass, .006);
+      box(parent, 'Glazed sash light', [w * .436, h - .142, .022], [x + side * w * .236, y, z + .144], m.dwelling, side === -1 && warm ? 0xc99a6c : glass, .006);
     }
   }
   box(parent, 'Window center mullion', [.053, h * .91, .058], [x, y - .005, z + .167], m.wood, trim, .01);
@@ -48,10 +48,11 @@ export function entrance(parent: T.Group, m: Materials, x: number, z: number, co
 
 export function wallLamp(parent: T.Group, m: Materials, at: XYZ) {
   const g = fixture(parent, 'Warm enamel wall lantern', at);
+  g.userData.lantern = .025;
   box(g, 'Lantern bracket', [.15, .23, .07], [0, .065, 0], m.iron, iron, .021);
   bar(g, 'Lantern arm', [0, .15, .035], [0, .21, .235], .025, m.iron, iron);
   cylinder(g, 'Spun enamel shade', .151, .066, .103, [0, .125, .24], m.iron, iron, 13);
-  cylinder(g, 'Amber lantern glass', .078, .10, .153, [0, .025, .24], m.plain, 0xf2c36c, 12);
+  cylinder(g, 'Amber lantern glass', .078, .10, .153, [0, .025, .24], m.lantern, 0xf2c36c, 12);
   cylinder(g, 'Lantern base', .077, .084, .045, [0, -.062, .24], m.iron, iron, 12);
 }
 

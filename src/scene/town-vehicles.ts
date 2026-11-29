@@ -21,6 +21,8 @@ import {
 } from './vehicle-physics';
 import type { WalkWorld } from './walk-world';
 import type { PropContact } from './world-objects';
+import { roadTraction, wantsHeadlights, type EnvironmentState } from './environment-state';
+import type { createEnvironmentSurfaces } from './environment-surfaces';
 
 type Placement = RoadPose & { id: string; label: string; plate: string };
 export type CarSpec = Placement & { style: CarStyle; color: number; walkParking?: RoadPose };
@@ -41,6 +43,7 @@ type Rig = {
   saddle: T.Vector3 | undefined; grips: T.Object3D[];
   seat: T.Object3D | undefined; controls: T.Object3D | undefined; panes: Pane[]; clearCabin: boolean;
   stand?: T.Object3D;
+  wipers: { pivot: T.Object3D; axis: T.Vector3 }[];
   damageView: ReturnType<typeof inspectDamage>;
 };
 type Vehicle = TrafficActor & {
@@ -51,6 +54,7 @@ type Vehicle = TrafficActor & {
   inertia: number; displaced: boolean; grip: number;
   rideHeight: number; pitch: number; roll: number; compression: number; springSpeed: number; impactAt: number; smokeAt: number;
   resumeLane?: string; recoverAt?: number;
+  wipeCycle?: number; sprayAt?: number;
 };
 export type CityContact = PropContact & PedestrianContact;
 type VehicleContact = CityContact & { vehicle?: Vehicle };
@@ -62,6 +66,8 @@ type CityPhysics = {
   effect?(hit: Contact, strength: number, x: number, y: number, z: number): void;
   smoke?(x: number, y: number, z: number): void;
   throwPlayer?(fall: RiderFall): void;
+  tire?(x: number, y: number, z: number, yaw: number, speed: number, weather: EnvironmentState): void;
+  surfaces?: ReturnType<typeof createEnvironmentSurfaces>;
 };
 
 const cellSize = 12;
@@ -89,7 +95,7 @@ function litMaterial(color: number) {
   return material;
 }
 
-function inspectRig(group: T.Group, generated: boolean): Rig {
+function inspectRig(group: T.Group, generated: boolean, surfaces?: CityPhysics['surfaces']): Rig {
   const body = (group.getObjectByName('Sprung body') ?? group.getObjectByName('Scooter body') ?? group) as T.Group;
   const paint = generated ? vehiclePaint.clone() : undefined;
   const rig: Rig = { group, body, paint, plates: [], lamps: [], wheels: [], mounts: [], steering: [], bumpers: [],
@@ -97,7 +103,9 @@ function inspectRig(group: T.Group, generated: boolean): Rig {
     door: group.getObjectByName('Passenger door'),
     seat: group.getObjectByName('Driver seat mount'), panes: [], clearCabin: false,
     controls: group.getObjectByName('Interior steering wheel') ?? group.getObjectByName('Operator grips'),
-    saddle: group.getObjectByName('Rider saddle')?.position, grips: [], damageView: inspectDamage(body) };
+    saddle: group.getObjectByName('Rider saddle')?.position, grips: [], damageView: inspectDamage(body),
+    wipers: (group.getObjectByName('Windshield wipers')?.children ?? [])
+      .map(pivot => ({ pivot, axis: new T.Vector3().fromArray(pivot.userData.normal) })) };
   group.updateMatrixWorld(true);
   const inverse = group.matrixWorld.clone().invert();
   group.traverse(node => {
@@ -118,6 +126,7 @@ function inspectRig(group: T.Group, generated: boolean): Rig {
     if (!(node instanceof T.Mesh)) return;
     if (paint && node.material === vehiclePaint) node.material = paint;
     const tint = node.material;
+    if (tint instanceof T.MeshPhysicalMaterial && /enamel/i.test(tint.name)) surfaces?.apply(tint, 'paint');
     if (rig.seat && tint instanceof T.MeshPhysicalMaterial && /glass/i.test(tint.name) && tint.opacity > .48 &&
       /windshield|window|glazing|hatch glass/i.test(node.name)) {
       let clear = clearGlass.get(tint);
@@ -128,6 +137,8 @@ function inspectRig(group: T.Group, generated: boolean): Rig {
         clear.depthWrite = false;
         clearGlass.set(tint, clear);
       }
+      surfaces?.apply(tint, 'pane');
+      surfaces?.apply(clear, 'pane');
       rig.panes.push({ mesh: node, tint, clear });
     }
     const registration = node.parent?.name;
@@ -171,6 +182,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
   let walking = false;
   let plans: ReadonlyMap<string, ChunkPlan> = new Map();
   let clock = 0;
+  let environment: EnvironmentState | undefined;
   let player: (Point & { floor: number }) | undefined;
   let headlamps: boolean | undefined;
   let hornAt = -10;
@@ -314,7 +326,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
         template.add(detail,distant,contactShadow(model.width * 1.34, model.length * 1.18, -.014));
         templates.set(spec.style, template);
       }
-      rig = inspectRig(template.clone(), true);
+      rig = inspectRig(template.clone(), true, city.surfaces);
       rig.detail = rig.group.getObjectByName('Detailed vehicle') as T.Group;
       rig.distant = rig.group.getObjectByName('Distant vehicle') as T.Group;
     }
@@ -436,13 +448,21 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       bumper.part.rotation.z = amount * .13;
     }
     const blink = Math.floor(clock * 2.75) % 2 === 0;
-    const night = trafficHour(clock) >= 18 || trafficHour(clock) < 7;
+    const automatic = environment ? wantsHeadlights(environment) : trafficHour(clock) >= 18 || trafficHour(clock) < 7;
+    const headlight = riding ? headlamps ?? automatic : automatic && traffic.isDriving(actor);
+    const rain = walking && !reduced && (riding || traffic.isDriving(actor)) ? environment?.climate.rain ?? 0 : 0;
+    if (rig.wipers.length && (rain > .13 || actor.wipeCycle)) {
+      const cycle = (actor.wipeCycle ?? 0) + dt * (.38 + 1.43 * rain);
+      actor.wipeCycle = !walking || rain < .13 && cycle >= 1 ? 0 : cycle % 1;
+      const sweep = Math.sin(Math.min(1, actor.wipeCycle * (2.15 - rain)) * Math.PI) ** 2;
+      for (const { pivot, axis } of rig.wipers) pivot.quaternion.setFromAxisAngle(axis, sweep * 1.22);
+    }
     for (const light of rig.lamps) {
       const lampDamage = light.mesh.name === 'Headlamp' ? damage.front : damage.rear;
       const broken = !isOriginalView && lampDamage > (.57 + (light.mesh.position.x > 0 ? .18 : 0)) &&
         ['Headlamp', 'Tail lamp', 'Brake lamp', 'Reverse lamp'].includes(light.mesh.name);
       const lit = !broken && !isOriginalView && ({
-        Headlamp: riding ? headlamps ?? night : night, 'Tail lamp': night || (riding && headlamps === true),
+        Headlamp: headlight, 'Tail lamp': headlight,
         'Brake lamp': actor.signals.brake, 'Reverse lamp': state.speed < -.14,
         'Left indicator': blink && actor.signals.indicator < 0, 'Right indicator': blink && actor.signals.indicator > 0,
         'Beacon left': actor.signals.priority && (reduced || blink),
@@ -457,7 +477,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
     const group = new T.Group();
     if (spec.style === 'scooter') {
       const custom = scooter(group, spec.plate);
-      const rig = inspectRig(group, false);
+      const rig = inspectRig(group, false, city.surfaces);
       Object.assign(rig, custom);
       add(spec, { ...fleet.vesper, wheelbase: scooterDimensions.frontAxle - scooterDimensions.rearAxle,
         tire: scooterDimensions.tireRadius, width: .75, length: 1.87 }, rig, true);
@@ -468,7 +488,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       add(spec, { ...fleet[spec.style === 'runabout' ? 'compact' : service ? 'van' : 'supermini'],
         height: 1.43, width: 1.56, length: shape.front - shape.rear, tire: shape.tireRadius,
         handling: { ...standardHandling, topSpeed: service ? 13 : 16 },
-        wheelbase: shape.frontAxle - shape.rearAxle }, inspectRig(group, false), true, spec.walkParking ?? spec);
+        wheelbase: shape.frontAxle - shape.rearAxle }, inspectRig(group, false, city.surfaces), true, spec.walkParking ?? spec);
     }
     originals.push(active.get(spec.id)!);
   }
@@ -706,15 +726,17 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
 
   function simulate(actor: Vehicle, input: DriveInput) {
     const { state, damage, model, handling } = actor;
-    const grip = actor.grip;
-    const effectiveGrip = grip * (1 - Math.min(.43, Math.abs(damage.steering) * .39 + Math.max(damage.left, damage.right) * .14));
+    const conditions = roadTraction(environment, handling.mass, handling.grip);
+    const grip = actor.grip * conditions;
+    const damageGrip = 1 - Math.min(.43, Math.abs(damage.steering) * .39 + Math.max(damage.left, damage.right) * .14);
+    const effectiveGrip = grip * damageGrip;
     const broken = damage.front > .97;
     const control = broken ? { ...input, throttle: 0 } :
       { ...input, steering: T.MathUtils.clamp(input.steering + damage.steering * .32, -1, 1) };
     stepVehicle(state, control, physicsStep, model.wheelbase, handling.topSpeed * (1 - severity(damage) * .38) * (.49 + grip * .51), pose => {
       const hit = advanceVehicle(state, pose, next => contactAt(actor, next));
       if (hit) respond(actor, hit);
-    }, { ...handling, grip: handling.grip * effectiveGrip, brake: handling.brake * (.58 + effectiveGrip * .42),
+    }, { ...handling, grip: handling.grip * effectiveGrip, brake: handling.brake * (.58 + actor.grip * damageGrip * .42) * conditions,
       acceleration: handling.acceleration * (1 - damage.front * .64) * (.50 + grip * .50) });
     index(actor);
     actor.signals.brake = input.brake || state.impact > 0 || input.throttle * state.speed < 0;
@@ -766,8 +788,9 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
   }
 
   function update(dt: number, x: number, z: number, input: DriveInput, reduced: boolean, forward = { x: 0, z: -1 },
-    quality = 1, floor = townGround, playerOnFoot = true) {
+    quality = 1, floor = townGround, playerOnFoot = true, state?: EnvironmentState) {
     clock += dt;
+    environment = state;
     player = !occupied && playerOnFoot ? { x, z, floor } : undefined;
     physicsTime = Math.min(.075, physicsTime + dt);
     let propsMoved = false;
@@ -795,7 +818,7 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
         lastSkid = clock;
       }
     }
-    const changed = traffic.update(dt, clock, { x, z }, forward, quality);
+    const changed = traffic.update(dt, clock, { x, z }, forward, quality, environment);
     for (const [id, old] of saved) {
       if (active.has(id) || Math.hypot(x - old.pose.x, z - old.pose.z) > 118 || !plans.has(chunkKey(old.pose.x, old.pose.z))) continue;
       spawn(old.spec, old);
@@ -842,6 +865,19 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       }
       if (rig.interior) rig.interior.visible = distance < (mobile ? 19 : 29) || !!actor.driver;
       draw(actor, reduced, dt);
+      if (state && !reduced && distance < 25 && Math.abs(actor.state.speed) > 1.6 &&
+          (state.snowpack > .31 || state.wet > .29) && clock >= (actor.sprayAt ?? 0)) {
+        const { x: px, z: pz, yaw, speed } = actor.state;
+        const sin = Math.sin(yaw), cos = Math.cos(yaw);
+        const back = actor.model.wheelbase * .49;
+        for (const side of actor.rideable ? [0] : [-1, 1]) {
+          const lateral = side * actor.halfWidth * .78;
+          const tx = px + cos * lateral - sin * back, tz = pz - sin * lateral - cos * back;
+          const sample = groundAt(tx, tz);
+          if (sample.surface === 'asphalt' || sample.surface === 'stone') city.tire?.(tx, sample.height, tz, yaw, speed, state);
+        }
+        actor.sprayAt = clock + (state.snowpack > .31 ? .19 : .095);
+      }
       if (!reduced && distance < 45 && actor.damage.front > .76 && clock >= actor.smokeAt && !actor.rideable) {
         const end = actor.halfLength * .64;
         city.smoke?.(actor.state.x + Math.sin(actor.state.yaw) * end, vehicleY + actor.rideHeight + actor.model.height * .58,
@@ -887,7 +923,8 @@ export function createTownVehicles(world: WalkWorld, authored: readonly VehicleS
       return y;
     },
     unlockSound: audio.unlock, toggleSound: audio.toggle,
-    toggleLights() { if (occupied) headlamps = !(headlamps ?? (trafficHour(clock) >= 18 || trafficHour(clock) < 7)); },
+    get headlights() { return !!occupied && occupied.damage.front < .75 && (headlamps ?? wantsHeadlights(environment)); },
+    toggleLights() { if (occupied) headlamps = !(headlamps ?? wantsHeadlights(environment)); },
     horn() {
       if (!occupied || clock - hornAt < .45) return;
       audio.unlock();

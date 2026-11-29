@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type { EnvironmentState } from './environment-state';
 import { hubKey, type ParkingSpace } from './city-layout';
 import { batch, box, cylinder } from './geometry';
 import type { Materials } from './materials';
@@ -103,7 +104,7 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
 
   function update(nodes: Iterable<RoadNode>, x: number, z: number, clock: number, dt: number, reduced: boolean,
     freeJunction: (id: string) => boolean, approaching: (x: number, y: number, z: number, r: number) => boolean,
-    pedestrianSpace: PedestrianSpace) {
+    pedestrianSpace: PedestrianSpace, environment?: EnvironmentState) {
     root.position.set(-origin.x, 0, -origin.z);
     const refresh = clock - signalsAt > .19 || (lastCenter.x-x)**2 + (lastCenter.y-z)**2 > 12;
     const nearby = refresh ? [...nodes] : [];
@@ -111,9 +112,10 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
       signalsAt = clock;
       lastCenter.set(x, z);
       drawSignals(nearby, x, z, clock);
-      if (crossing.size < (mobile ? 3 : 6)) for (const node of nearby) {
+      const capacity = Math.max(1, Math.round((mobile ? 3 : 6) * (environment?.activity ?? 1)));
+      if (crossing.size < capacity) for (const node of nearby) {
         if (Math.hypot(node.x-x,node.z-z) > 62 ||
-          crossing.has(node.id) || crossing.size >= (mobile ? 3 : 6)) continue;
+          crossing.has(node.id) || crossing.size >= capacity) continue;
         const acrossX = node.plan.key !== hubKey && (node.gx + node.gz) % 2 === 0;
         const side = (node.plan.seed + node.gx) % 2 ? -1 : 1;
         const walker = hire();
@@ -136,7 +138,9 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
         continue;
       }
       const light = signalColors(node,clock)[acrossX ? 1 : 0];
-      if (!actor.distance && clock >= actor.readyAt && (!node.signal || light === 0) && freeJunction(id)) {
+      const rain = environment?.climate.rain ?? 0;
+      const available = (environment?.activity ?? 1) > .48 || Math.sin(clock * .34 + node.offset) > .25;
+      if (!actor.distance && available && clock >= actor.readyAt && (!node.signal || light === 0) && freeJunction(id)) {
         let clear = true;
         for (const at of [-2.8, -1.53, 0, 1.53, 2.8]) {
           const p = positionAt(node,acrossX,at);
@@ -163,6 +167,8 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
       const point = positionAt(node,acrossX,actor.side*(3.84-actor.distance));
       const yaw = (acrossX ? -actor.side*Math.PI/2 : actor.side > 0 ? Math.PI : 0) + (gait < 0 ? Math.PI : 0);
       walker.pose(Math.abs(gait),actor.alarm > 0,dt,reduced);
+      walker.weatherGear(rain > (node.gx % 2 ? .46 : .21), (environment?.temperature ?? 20) < 6 + node.gz % 3,
+        reduced ? 0 : (clock * .6 + node.offset) % 1);
       pedestrian.place(point.x,townGround+.06,point.z,yaw);
     }
 
@@ -179,6 +185,7 @@ export function createCityCrossings(materials: Materials, origin: T.Vector3, mob
       rider.progress = Math.min(1,rider.progress + dt * .48);
       const t = rider.progress;
       pedestrian.walker.pose(dt*1.12,false,dt,reduced);
+      pedestrian.walker.weatherGear(false, (environment?.temperature ?? 20) < 6);
       const px = T.MathUtils.lerp(rider.from.x,rider.to.x,t), pz = T.MathUtils.lerp(rider.from.z,rider.to.z,t);
       const yaw = Math.atan2(rider.to.x-rider.from.x,rider.to.z-rider.from.z);
       pedestrian.place(px,townGround+.08,pz,yaw);

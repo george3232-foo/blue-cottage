@@ -13,6 +13,13 @@ const shin = .350;
 const ankleHeight = .115;
 const armDown = new T.Vector3(0, -1, 0);
 const gripPosition = new T.Vector3();
+const canopyGeometry = new T.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+const shaftGeometry = new T.CylinderGeometry(.016, .016, .64, 6);
+const scarfGeometry = new T.TorusGeometry(.137, .041, 6, 12);
+const breathGeometry = new T.SphereGeometry(1, 7, 5);
+const umbrellaColors = [0xbe6545, 0x4d818e, 0xa084ab, 0xebb850].map(color => new T.MeshStandardMaterial({ color, side: T.DoubleSide }));
+const umbrellaShaft = new T.MeshStandardMaterial({ color: 0x594849 });
+const scarfMaterial = new T.MeshStandardMaterial({ color: 0x923f4d, roughness: .92 });
 
 export function createTownCharacter(material: Surface, jacket = coat) {
   const root = new T.Group();
@@ -78,6 +85,49 @@ export function createTownCharacter(material: Surface, jacket = coat) {
 
   let phase = 0;
   let blend = 1;
+  let umbrella: T.Group | undefined;
+  let scarf: T.Mesh | undefined;
+  let breath: T.Mesh<T.SphereGeometry, T.MeshBasicMaterial> | undefined;
+
+  function weatherGear(rain: boolean, cold: boolean, mist = 0, flutter = 0) {
+    if (rain && !umbrella) {
+      umbrella = fixture(body, 'Rain umbrella', [.28, 1.66, .12]);
+      const cloth = new T.Mesh(canopyGeometry, umbrellaColors[jacket % umbrellaColors.length]);
+      cloth.scale.set(.56, .20, .56);
+      cloth.position.y = .22;
+      const shaft = new T.Mesh(shaftGeometry, umbrellaShaft);
+      shaft.position.y = -.08;
+      umbrella.add(cloth, shaft);
+    }
+    if (umbrella) {
+      umbrella.visible = rain;
+      if (rain) {
+        umbrella.rotation.z = -.13 + flutter * .16;
+        arms[1].rotation.set(-.94, 0, -.07);
+      }
+    }
+    if (cold && !scarf) {
+      scarf = new T.Mesh(scarfGeometry, scarfMaterial);
+      scarf.name = 'Wool scarf';
+      scarf.rotation.x = -Math.PI / 2;
+      scarf.position.set(0, .53, .013);
+      torso.add(scarf);
+    }
+    if (scarf) scarf.visible = cold;
+    if (cold && mist > 0 && !breath) {
+      breath = new T.Mesh(breathGeometry, new T.MeshBasicMaterial({
+        color: 0xd9e5e9, transparent: true, depthWrite: false, opacity: 0,
+      }));
+      breath.name = 'Cold breath';
+      head.add(breath);
+    }
+    if (breath) {
+      breath.visible = cold && mist > 0 && !rain;
+      breath.position.set(0, -.06 + mist * .052, .15 + mist * .31);
+      breath.scale.setScalar(.027 + mist * .092);
+      breath.material.opacity = Math.sin(mist * Math.PI) * .25;
+    }
+  }
 
   function pose(distance: number, running: boolean, delta: number, reducedMotion: boolean) {
     const wasMoving = blend > 0;
@@ -120,6 +170,8 @@ export function createTownCharacter(material: Surface, jacket = coat) {
   }
 
   function impactPose(yaw: number, tilt: number, lift: number, ragdoll: number, time: number, bank: number) {
+    if (umbrella) umbrella.visible = false;
+    if (breath) breath.visible = false;
     const pivot = Math.sin(tilt);
     // Rotate around the hips so a toppled figure lands near the contact footprint.
     body.rotation.set(-tilt - Math.sin(time * 15) * ragdoll * .44, yaw, ragdoll * bank * .9, 'YXZ');
@@ -187,5 +239,5 @@ export function createTownCharacter(material: Surface, jacket = coat) {
   }
 
   pose(0, false, 0, true);
-  return { root, pose, place, impactPose, sitOnScooter, sitAtControls };
+  return { root, pose, place, impactPose, sitOnScooter, sitAtControls, weatherGear };
 }

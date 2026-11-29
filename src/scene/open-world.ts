@@ -10,6 +10,7 @@ import { trackPedestrian, type Pedestrian, type PedestrianContact, type Pedestri
 import { createTownCharacter } from './town-character';
 import { circleContact, footprintContact, footprintHitsCircle, type VehicleFootprint } from './vehicle-physics';
 import type { WorldObjects } from './world-objects';
+import type { EnvironmentState } from './environment-state';
 
 type BlockBuild = ReturnType<ReturnType<typeof createCityBlocks>['build']>;
 type CityGeometry = Extract<ReturnType<BlockBuild['next']>, { done: true }>['value'];
@@ -18,6 +19,7 @@ type Chunk = { plan: ChunkPlan; geometry?: CityGeometry; collision?: Map<string,
 type Resident = {
   path: CityPath; progress: number; direction: number; speed: number; alarm: number;
   pedestrian?: Pedestrian; pet?: T.Group;
+  preference: number; offset: number; shelter?: { progress: number; offset: number };
 };
 
 const residentColors = [0x57847c, 0x657f99, 0xb26455, 0x8c7796, 0xc59b5b, 0x7e8c52];
@@ -262,8 +264,14 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
       walker.root.scale.setScalar(.89 + ((plan.seed + index) % 24) / 100);
       chunk.geometry!.root.add(walker.root);
       const phase = ((plan.seed + index * 33) % 100) / 100;
+      const dx = Math.sin(path.yaw), dz = Math.cos(path.yaw);
+      const shelter = chunk.geometry!.shelters.map(({ x, z }) => ({
+        progress: (x - path.x) * dx + (z - path.z) * dz,
+        offset: (x - path.x) * dz - (z - path.z) * dx,
+      })).filter(item => Math.abs(item.offset) < 5 && Math.abs(item.progress) < path.length / 2 - .3)
+        .sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset))[0];
       cast.push({ path, pedestrian: trackPedestrian(walker), progress: (phase - .5) * path.length, direction: phase < .5 ? 1 : -1,
-        speed: 1.00 + (plan.seed % 7) * .074, alarm: 0 });
+        speed: 1.00 + (plan.seed % 7) * .074, alarm: 0, preference: phase, offset: 0, shelter });
     }
     const garden = paths.find(path => path.animal);
     if (garden) {
@@ -277,14 +285,15 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
       const pet = petTemplate.clone();
       pet.name = 'Neighbourhood corgi';
       chunk.geometry!.root.add(pet);
-      cast.push({ path: { ...garden, z: garden.z - .55 }, pet, progress: 0, direction: 1, speed: .78, alarm: 0 });
+      cast.push({ path: { ...garden, z: garden.z - .55 }, pet, progress: 0, direction: 1, speed: .78, alarm: 0,
+        preference: .6, offset: 0 });
     }
     residents.set(plan.key, cast);
     return cast;
   }
 
   function updateActivities(x: number, z: number, time: number, delta: number, reducedMotion: boolean,
-    occupiedAt: (x: number, y: number, z: number, radius: number) => boolean, pedestrianSpace: PedestrianSpace) {
+    occupiedAt: (x: number, y: number, z: number, radius: number) => boolean, pedestrianSpace: PedestrianSpace, environment?: EnvironmentState) {
     let changed = false;
     for (const chunk of chunks.values()) {
       const { geometry, plan } = chunk;
@@ -293,20 +302,38 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
       if (distance <= 84 && geometry.paths.length) {
         const cast = residents.get(plan.key) ?? activateResidents(chunk, geometry.paths);
         for (const actor of cast) {
-          const { path, speed, pedestrian, pet } = actor;
+          const { path, speed, pedestrian, pet, preference, shelter } = actor;
           actor.alarm = Math.max(0, actor.alarm - delta);
           if (pedestrian?.recover(delta, reducedMotion, pedestrianSpace, plan.x, plan.z)) {
             changed = true;
             continue;
           }
           const half = path.length / 2, dx = Math.sin(path.yaw), dz = Math.cos(path.yaw);
-          const pace = speed * (actor.alarm > 0 ? pet ? 2.6 : 1.85 : 1);
+          const rains = environment?.climate.rain ?? 0;
+          const severe = rains > .47 + preference * .34 || (environment?.climate.snow ?? 0) > .54 + preference * .28;
+          const quiet = (environment?.activity ?? 1) < .17 + preference * .32;
+          const seeking = (severe || quiet) && !!shelter && actor.alarm === 0;
+          const destination = seeking ? shelter.progress : pet && severe && actor.alarm === 0 ? -half * .84 : undefined;
+          const past = destination !== undefined && Math.abs(actor.progress - destination) < .12;
+          const wantedOffset = seeking && past ? shelter.offset : 0;
+          const deltaOffset = T.MathUtils.clamp(wantedOffset - actor.offset, -delta * 1.5, delta * 1.5);
+          const newOffset = actor.offset + deltaOffset;
+          const pxAt = (p: number, off = actor.offset) => path.x + dx * p + dz * off;
+          const pzAt = (p: number, off = actor.offset) => path.z + dz * p - dx * off;
+          const oldOffset = actor.offset;
+          if (Math.abs(deltaOffset) > .0001) {
+            const sx = plan.x + pxAt(actor.progress, newOffset), sz = plan.z + pzAt(actor.progress, newOffset);
+            if (!occupiedAt(sx, .61, sz, .34) && !pedestrianSpace.blocked(sx, .05, sz, .34)) actor.offset = newOffset;
+          }
+          const wait = past || (!shelter && quiet && Math.sin(time * .22 + preference * 9) < .15);
+          const pace = speed * (wait ? 0 : actor.alarm > 0 ? pet ? 2.6 : 1.85 : severe ? 1.31 : 1);
           const old = actor.progress;
-          if (Math.abs(old + actor.direction * pace * delta) >= half) actor.direction *= -1;
+          if (destination !== undefined && !past) actor.direction = destination > old ? 1 : -1;
+          else if (Math.abs(old + actor.direction * pace * delta) >= half) actor.direction *= -1;
           function clear(direction: number) {
             const ahead = T.MathUtils.clamp(old + direction * (pace * delta + .40), -half, half);
-            return !occupiedAt(plan.x + path.x + dx * ahead, pet ? .22 : .65,
-              plan.z + path.z + dz * ahead, pet ? .33 : .38);
+            return !occupiedAt(plan.x + pxAt(ahead), pet ? .22 : .65,
+              plan.z + pzAt(ahead), pet ? .33 : .38);
           }
           if (clear(actor.direction)) actor.progress += actor.direction * pace * delta;
           else if (actor.alarm > 0 && Math.abs(old - actor.direction * pace * delta) < half && clear(-actor.direction)) {
@@ -314,18 +341,23 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
             actor.progress += actor.direction * pace * delta;
           }
           const facing = path.yaw + (actor.direction < 0 ? Math.PI : 0);
-          const px = path.x + dx * actor.progress, pz = path.z + dz * actor.progress;
-          const travel = Math.abs(actor.progress - old);
+          const px = pxAt(actor.progress), pz = pzAt(actor.progress);
+          const travel = Math.abs(actor.progress - old) + Math.abs(actor.offset - oldOffset);
           changed ||= travel > 0;
           if (pedestrian) {
             pedestrian.walker.pose(travel, actor.alarm > 0, delta, reducedMotion);
+            const cold = (environment?.temperature ?? 20) < 7 - preference * 4;
+            const underCover = seeking && past && Math.abs(actor.offset - shelter.offset) < .18;
+            pedestrian.walker.weatherGear(!underCover && preference < .83 && rains > .17 + preference * .18, cold,
+              cold && !reducedMotion && distance < 45 ? (time * .61 + preference * 3) % 1 : 0,
+              reducedMotion ? 0 : Math.sin(time * 4 + preference * 11) * (environment?.climate.wind ?? 0));
             pedestrian.place(plan.x + px, townGround + .047, plan.z + pz, facing, plan.x, plan.z);
           } else if (pet) {
             routeTransform.position.set(px, townGround + .04 + (reducedMotion || !travel ? 0 : Math.abs(Math.sin(time * 8)) * .034), pz);
             pet.position.copy(routeTransform.position);
             pet.rotation.y = facing;
             const tail = pet.getObjectByName('Raised wagging dog tail');
-            if (tail && !reducedMotion) tail.rotation.z = Math.sin(time * 6.4) * .36;
+            if (tail && !reducedMotion) tail.rotation.z = Math.sin(time * 6.4) * (severe ? .04 : .36);
           }
         }
         changed ||= !reducedMotion;
@@ -432,6 +464,9 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
       (obstacle.top > y + .24 && obstacle.bottom < y + 1.62)) && footprintHitsCircle(obstacle, x, z, radius));
 
   return {
+    *lanterns() {
+      for (const chunk of chunks.values()) if (chunk.geometry) yield* chunk.geometry.lanterns;
+    },
     root, origin, stepStreaming, closestPlace, interact, updateActivities, terrain, vehicleContact, obstaclesNear,
     blocksScenery,
     reactToCrash(x: number, z: number, strength: number) {

@@ -74,6 +74,8 @@ export function createCityBlocks(m: Materials) {
     const places: CityPlace[] = [];
     const paths: CityPath[] = [];
     const props: { group: T.Group; id: string; spec: PropSpec }[] = [];
+    const lanterns: T.Vector3[] = [];
+    const shelters: { x: number; z: number }[] = [];
     const owned = new Set<T.BufferGeometry>();
     const rng = random(plan.seed);
     const transform = new T.Object3D();
@@ -130,7 +132,7 @@ export function createCityBlocks(m: Materials) {
       piece(softCube, m.leaves, 0x6d844a, x, .152, z, w * .91, .11, d * .84);
       barrier(x, z, w, d, .19);
       for (let i = 0; i < w * d * 4; i++) {
-        piece(smallRound, m.tile, pick(flowerColors), x + (rng() - .5) * w * .88, .24 + rng() * .11, z + (rng() - .5) * d * .8,
+        piece(smallRound, m.blossom, pick(flowerColors), x + (rng() - .5) * w * .88, .24 + rng() * .11, z + (rng() - .5) * d * .8,
           .085, .056, .084, 0, 0, false);
       }
     }
@@ -138,8 +140,14 @@ export function createCityBlocks(m: Materials) {
     function lamp(x: number, z: number) {
       piece(post, m.iron, 0x425556, x, 1.33, z, .065, 2.83, .065);
       piece(post, m.iron, 0x3e4a48, x, .21, z, .135, .67, .135);
-      piece(post, m.plain, 0xe5bf7d, x, 2.83, z, .169, .35, .169);
+      piece(post, m.lantern, 0xe5bf7d, x, 2.83, z, .169, .35, .169);
       piece(post, m.iron, 0x41534d, x, 3.05, z, .191, .112, .191);
+      lanterns.push(new T.Vector3(plan.x + x, 2.69, plan.z + z));
+      for (let i = 0; i < 5; i++) {
+        const angle = i * 2.4;
+        piece(smallRound, m.festive, i % 2 ? 0xe86c53 : 0xffcc65, x + Math.sin(angle) * .084, 2.47 - i * .09,
+          z + Math.cos(angle) * .084, .042, .048, .042, 0, 0, false);
+      }
       barrier(x, z, .22, .22, 3.15, 0, 'metal');
     }
 
@@ -177,6 +185,8 @@ export function createCityBlocks(m: Materials) {
       }
 
       if (shop) {
+        const shopIndex = (plan.seed + index) % shopNames.length;
+        const glazing = m.shopGlass[shopIndex % m.shopGlass.length];
         wall(0, -run + .19, width, .38);
         for (const side of [-1, 1]) {
           wall(side * (width / 2 - .19), 0, .38, depth);
@@ -189,16 +199,17 @@ export function createCityBlocks(m: Materials) {
         barrier(counterX, counterZ, width * .62, .79, 1.11, yaw, 'wood');
         const [awningX, awningZ] = front(0, run + .33);
         barrier(awningX, awningZ, width, .80, 2.32, yaw, 'wood', 2.09);
+        const [sx, sz] = front(width * .27, run + .50);
+        shelters.push({ x: sx, z: sz });
         for (let i = 0; i < 7; i++) add(smallRound, m.tile, pick(flowerColors), (i - 3) * width * .08 + .75, 1.14, -run + 1.08, .13, .10, .14);
         add(softCube, m.wood, 0x856549, 0, 1.52, -run + .31, width * .71, .13, .40);
-        add(softCube, m.plain, 0xe9c686, 0, 2.12, .12, .57, .13, .46);
+        add(softCube, glazing, 0xe9c686, 0, 2.12, .12, .57, .13, .46);
         for (const side of [-1, 1]) {
           const w = (width - doorway) * .38;
           add(softCube, m.wood, trim, side * (width + doorway) / 4, 1.22, run + .025, w + .14, 1.28, .11);
-          add(cube, m.glass, 0x6c8584, side * (width + doorway) / 4, 1.23, run + .088, w, 1.10, .03);
+          add(cube, glazing, 0x6c8584, side * (width + doorway) / 4, 1.23, run + .088, w, 1.10, .03);
           for (const mul of [-.25, .25]) add(cube, m.wood, trim, side * (width + doorway) / 4 + w * mul, 1.24, run + .11, .042, 1.19, .054);
         }
-        const shopIndex = (plan.seed + index) % shopNames.length;
         const [lx, lz] = front(0, run);
         addSign(root, shopIndex, lx, 2.61, lz, yaw, width * .91);
         const stripeCount = Math.ceil(width / .37);
@@ -212,7 +223,7 @@ export function createCityBlocks(m: Materials) {
         const hinge = fixture(root, 'Shop door', [px, 0, pz], yaw);
         const door = fixture(hinge, 'Door hinge', [0, 0, 0]);
         box(door, 'Glazed entrance', [doorway, 2.18, .11], [doorway / 2, 1.04, 0], m.wood, shade(color, .58), .027);
-        box(door, 'Door glass', [doorway - .27, 1.14, .045], [doorway / 2, 1.38, .063], m.glass, 0x627c81, .023);
+        box(door, 'Door glass', [doorway - .27, 1.14, .045], [doorway / 2, 1.38, .063], glazing, 0x627c81, .023);
         box(door, 'Brass door pull', [.050, .23, .087], [doorway - .18, 1.05, .087], m.iron, 0xcba971);
         batch(door, true);
         door.traverse(node => { if (node instanceof T.Mesh) owned.add(node.geometry); });
@@ -237,7 +248,7 @@ export function createCityBlocks(m: Materials) {
         wall(0, 0, width, depth);
         add(softCube, m.wood, trim, 0, 1.02, run + .045, doorway + .19, 2.18, .15);
         add(softCube, m.wood, shade(color, .53), 0, 1.01, run + .132, doorway, 2.04, .065);
-        add(cube, m.glass, 0x748982, 0, 1.45, run + .175, doorway * .74, .64, .030);
+        add(cube, m.dwelling, 0x748982, 0, 1.45, run + .175, doorway * .74, .64, .030);
         add(softCube, m.stone, 0xb3a087, 0, -.045, run + .28, doorway + .31, .20, .58);
       }
 
@@ -262,7 +273,7 @@ export function createCityBlocks(m: Materials) {
             const [wx, wz] = center(0, .055);
             add(softCube, m.wood, trim, wx, y, wz, paneWidth + .16, paneHeight + .14, .13, angle);
             const [gx, gz] = center(0, .134);
-            add(cube, m.glass, rng() > .83 ? 0xb68e65 : 0x54757b, gx, y, gz, paneWidth, paneHeight, .056, angle);
+            add(cube, m.dwelling, rng() > .83 ? 0xb68e65 : 0x54757b, gx, y, gz, paneWidth, paneHeight, .056, angle);
             const [fx, fz] = center(0, .174);
             add(cube, m.wood, trim, fx, y, fz, .043, paneHeight + .06, .044, angle);
             add(cube, m.wood, trim, fx, y + .04, fz, paneWidth, .045, .045, angle);
@@ -329,6 +340,7 @@ export function createCityBlocks(m: Materials) {
           }
           barrier(px, pz, 2.23, 1.33, 1.02, 0, 'wood');
           barrier(px, pz, 2.50, 1.77, 2.32, 0, 'wood', 2.18);
+          shelters.push({ x: px, z: pz + .81 });
           for (const side of [-1, 1]) barrier(px + side * 1.03, pz - .47, .11, .11, 2.26, 0, 'wood');
           if (i === 2) {
             const crate = prop('Loose timber produce crate', px - .70, pz + 1.25,
@@ -443,13 +455,13 @@ export function createCityBlocks(m: Materials) {
       }
     }
     for (const x of plan.avenues) {
-      slab(x, chunkDepth / 2, roadHalf * 2, chunkDepth, -.132, 0x696768);
+      slab(x, chunkDepth / 2, roadHalf * 2, chunkDepth, -.132, 0x696768, m.road);
       for (let z = 1.75; z < chunkDepth - .85; z += 3.8) {
         if (plan.streets.every(street => Math.abs(street - z) > 5)) slab(x, z, .116, 1.42, -.120, 0xe8d9b7);
       }
     }
     for (const z of plan.streets) {
-      slab(chunkWidth / 2, z, chunkWidth, roadHalf * 2, -.130, 0x696768);
+      slab(chunkWidth / 2, z, chunkWidth, roadHalf * 2, -.130, 0x696768, m.road);
       for (let x = 1.75; x < chunkWidth - .85; x += 3.8) {
         if (plan.avenues.every(avenue => Math.abs(avenue - x) > 5.5)) slab(x, z, 1.42, .116, -.119, 0xe8d9b7);
       }
@@ -567,7 +579,7 @@ export function createCityBlocks(m: Materials) {
       group.traverse(node => { if (node instanceof T.Mesh) owned.add(node.geometry); });
     }
     return {
-      root, obstacles, places, paths, props,
+      root, obstacles, places, paths, props, lanterns, shelters,
       dispose() {
         root.removeFromParent();
         root.traverse(node => { if (node instanceof T.InstancedMesh) node.dispose(); });
