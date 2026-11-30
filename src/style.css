@@ -92,6 +92,38 @@ h1 { font-size: 29px; line-height: 1.05; }
 .exploration-ui kbd { margin-left: 5px; }
 .driving-controls { display: flex; gap: 4px; flex-wrap: wrap; }
 
+#city-hud {
+  position: absolute; top: calc(clamp(12px, 1.8vw, 27px) + 46px); right: clamp(12px, 3vw, 52px);
+  width: clamp(104px, 14vw, 178px); display: grid; gap: 4px;
+}
+.city-meter, #city-mini-button, .city-board-button, .city-objective, .city-notice {
+  color: #f5eadb; background: #132f3ee8; border: 1px solid #e7f3ff64; border-radius: 6px;
+}
+.city-meter { padding: 5px 7px; display: grid; text-align: right; font: 650 12px/1.2 system-ui, sans-serif; }
+#city-wanted { font-size: 10px; color: #f3ac8e; }
+#city-mini-button { display: block; overflow: hidden; padding: 0; }
+#city-mini { display: block; width: 100%; height: auto; }
+.city-board-button { color: var(--accent); padding: 5px 6px; font-size: 11px; min-height: 29px; }
+.city-objective, .city-notice { max-width: min(310px, 51vw); padding: 6px 8px; }
+.city-objective strong, .city-objective small { display: block; font-size: 11px; line-height: 1.3; }
+.city-objective strong { color: #ffe0aa; }
+.city-notice { color: #e7e9db; font-size: 11px; }
+#city-dialog { width: min(760px, calc(100vw - 22px)); }
+.city-tabs { padding: 0 16px 8px; flex-wrap: wrap; }
+#city-panel { display: grid; gap: 7px; padding: 0 16px; }
+#city-panel article {
+  display: flex; justify-content: space-between; gap: 7px 14px; align-items: center; flex-wrap: wrap;
+  padding: 8px 10px; background: #18343d; border: 1px solid var(--line); border-radius: 7px;
+}
+#city-panel h3 { font-size: 13px; line-height: 1.3; }
+#city-panel p { font-size: 12px; color: #cbdcdb; line-height: 1.35; }
+.city-row-actions, .city-map-tools { display: flex; gap: 5px; flex-wrap: wrap; }
+.city-row-actions .detail-action, .city-map-tools .detail-action { margin: 0; }
+.city-field { display: flex; align-items: center; gap: 8px; color: #cbdcdb; font-size: 13px; }
+.city-field select { max-width: min(390px, 74vw); padding: 6px; border: 1px solid var(--line); border-radius: 5px; background: #18343d; color: inherit; }
+.city-field input { accent-color: var(--accent); }
+.city-map { display: block; width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--line); cursor: crosshair; }
+
 .viewer-bar { min-height: 69px; gap: 14px; border-top: 1px solid var(--line); background: #10262d; }
 .view-controls, .zoom-controls { display: flex; align-items: center; gap: 4px; }
 .view-controls button, .icon-button, .depth-of-field-button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 38px; background: none; border: 1px solid transparent; border-radius: 6px; color: var(--muted); }
@@ -129,6 +161,7 @@ dialog img { width: 100%; display: block; height: auto; max-height: max(210px, c
   .walk-key-hint, .walk-exit kbd { display: none; }
   .walk-touch-hint { display: inline; }
   .exploration-ui kbd { display: none; }
+  .city-board-button kbd { display: none; }
 }
 
 @media (any-pointer: coarse) {
@@ -172,6 +205,9 @@ dialog img { width: 100%; display: block; height: auto; max-height: max(210px, c
   .view-badge span { flex: none; }
   .district-picker { gap: 3px; padding-left: 6px; }
   .district-picker select { font-size: 11px; }
+  #city-hud { width: 102px; }
+  .city-meter { font-size: 11px; }
+  .city-tabs button { min-height: 33px; }
 }
 
 @media (max-width: 340px) {

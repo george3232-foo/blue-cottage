@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { createCityBlocks, type CityPlace, type CityPath } from './city-block';
-import { atChunk, chunkDepth, chunkWidth, hubKey, keyOf, northBridges, planChunk, roadHalf, type ChunkPlan } from './city-layout';
+import { atChunk, chunkDepth, chunkWidth, hubKey, keyOf, northApproaches, planChunk, roadHalf, type ChunkPlan } from './city-layout';
 import { batch, box, mesh, surfacePatch } from './geometry';
 import type { Materials } from './materials';
 import { dog } from './neighbourhood-animals';
@@ -60,10 +60,7 @@ export function createOpenWorld(m: Materials, hubPlaces: readonly CityPlace[] = 
     box(approach, 'Harbor Road centre line', [.114, .012, .83], [x, -.12, townFront - .47], m.stone, 0xe8d9b7, 0);
   }
   // Fit the waterfront approaches into gaps between the original lots.
-  for (const [points, width] of [
-    [[[-38.55, -8.1], [-36.7, -9.3], [-34.2, -10.6], [-33.7, -14.9], [-32.4, -17.2], [northBridges[0], -20.5], [northBridges[0], townBack]], 2.85],
-    [[[38.5, -8.3], [36.1, -11.2], [34.15, -15.1], [31.7, -16], [27.5, -16.6], [northBridges[1], -19.8], [northBridges[1], townBack]], 1.85],
-  ] as const) {
+  for (const [points, width] of northApproaches) {
     const curve = new T.CatmullRomCurve3(points.map(([x, z]) => new T.Vector3(x, -.128, z)));
     const road = surfacePatch(1, 56, (u, v) => {
       const p = curve.getPoint(v), tangent = curve.getTangent(v);

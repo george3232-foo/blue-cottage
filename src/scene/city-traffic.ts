@@ -2,9 +2,10 @@ import { MathUtils } from 'three';
 import { atChunk, keyOf, type ChunkPlan, type ParkingSpace } from './city-layout';
 import { random } from './geometry';
 import { angleDelta, type Handling, type VehicleState } from './vehicle-physics';
-import { emergency, fleet, trafficVehicle, type FleetStyle } from './vehicle-catalog';
+import { emergency, fleet, referencePaint, trafficVehicle, type FleetStyle } from './vehicle-catalog';
 import { roadTraction, type EnvironmentState } from './environment-state';
 import { laneOffset, lanePose, projection, roadCurve, roadGraph, signalColors, type Lane, type Point, type RoadCurve, type RoadPose } from './traffic-roads';
+import { nearestNode, shortestLanes } from './city-navigation';
 
 export type FleetSpec = RoadPose & { id: string; style: FleetStyle; color: number; plate: string; label: string };
 export type VehicleSignals = { brake: boolean; indicator: number; priority: boolean; horn: number; boarding: boolean };
@@ -46,6 +47,8 @@ type Driver = {
   passing: number;
   past: string[];
   goal: Point;
+  pursuit?: true;
+  race?: { lanes: readonly string[]; index: number; starts: number };
 };
 
 export const trafficHour = (seconds: number) => (8 + seconds / 75) % 24;
@@ -200,7 +203,20 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
     const to = graph.nodes.get(lane.to.id);
     if (!to) return;
     const exits = to.outgoing.filter(candidate => candidate.to.id !== lane.from.id && candidate.id !== driver.rejected);
+    const rejected = driver.rejected;
     driver.rejected = undefined;
+    if (driver.race) {
+      const next = driver.race.lanes[driver.race.index + 1];
+      if (next) return to.outgoing.find(exit => exit.id === next);
+    }
+    if (driver.pursuit) {
+      const target = nearestNode(graph.nodes.values(), driver.goal);
+      if (target && target !== to) {
+        const back = to.outgoing.find(exit => exit.to.id === lane.from.id);
+        const next = shortestLanes(to, target, rejected ?? back?.id)?.[0];
+        if (next && next.to.id !== lane.from.id) return next;
+      }
+    }
     if (!exits.length) return;
     const forcedStraight = fleet[driver.style].length >= 6.6 && exits.find(exit => exit.yaw === lane.yaw);
     if (forcedStraight) return forcedStraight;
@@ -252,6 +268,7 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
   }
 
   function approachParking(actor: T, driver: Driver, lane: Lane) {
+    if (driver.pursuit || driver.race) return;
     if (driver.parking || driver.s>lane.length-17 || driver.s<2 || driver.passing || actor.signals.priority) return;
     const job = fleet[driver.style].job;
     for (const bay of lane.bays) {
@@ -327,6 +344,7 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
       if (service) boarding?.(trip.parkedAt, actor);
     } else {
       driver.lane = trip.lane;
+      if (driver.race && driver.race.lanes[driver.race.index + 1] === trip.lane.id) driver.race.index++;
       driver.s = trip.distance > 0 && !trip.junction ? projection(trip.lane,actor.state) : 0;
       if (driver.parking) reservedBays.delete(driver.parking.id);
       driver.parking = undefined;
@@ -383,9 +401,11 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
   function driveLane(actor: T, driver: Driver, dt: number, player: Point) {
     const lane = driver.lane!;
     const state = actor.state;
+    if (driver.race && seconds < driver.race.starts) return;
     const remaining = lane.length-driver.s;
     const grip = roadTraction(environment, actor.handling.mass, actor.handling.grip);
-    let speed = Math.min(lane.limit*driver.cruise *(actor.signals.priority ? 1.21 : 1),actor.handling.topSpeed*.92) * pace;
+    const paceBoost = driver.pursuit ? 1.55 : driver.race ? 1.48 : actor.signals.priority ? 1.21 : 1;
+    let speed = Math.min(lane.limit * driver.cruise * paceBoost, actor.handling.topSpeed * .92) * pace;
     const nearJunction = remaining < 15+actor.halfLength;
     if (nearJunction && !driver.next) driver.next = chooseTurn(driver,actor,player);
     const next = driver.next;
@@ -397,7 +417,7 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
       const light = signalColors(lane.to,seconds)[lane.horizontal ? 0 : 1];
       const pedestrianCrossing = crossings.some(point => rangeSquared(point,lane.to) < 9**2);
       const stopAt = Math.max(0,remaining-actor.halfLength+.12);
-      const approved = (actor.signals.priority || (lane.to.signal ? light === 2 : turn === 0 || driver.waiting>.55))
+      const approved = (actor.signals.priority || driver.race || (lane.to.signal ? light === 2 : turn === 0 || driver.waiting>.55))
         && !pedestrianCrossing && !junctions.has(lane.to.id) && (!lead || gap > remaining + 1.8);
       const space = next && freeAhead(actor,next,-1,4+actor.halfLength*2);
       if (approved && space && remaining < (turn ? 7.0 : 9+actor.halfLength) && Math.abs(driver.offset) < .4) {
@@ -522,7 +542,77 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
     return changed;
   }
 
+  function special(style: FleetStyle, lane: Lane, s: number, plate: string, label: string) {
+    const spec = { ...lanePose(lane, s), style, color: referencePaint[style], id: `dispatch:${++serial}`, plate, label };
+    const actor = api.spawn(spec);
+    if (!actor) return;
+    add(actor, spec, lane, s);
+    return { actor, driver: drivers.get(actor)! };
+  }
+
+  function dispatch(target: Point | undefined, count: number, player: Point) {
+    const units: T[] = [];
+    for (const [actor, driver] of drivers) {
+      if (!driver.pursuit) continue;
+      if (!target || units.length >= count || driver.blocked > 8 || driver.waiting > 9) {
+        if (distanceFromPlayer(actor.state, player) > 36 && target) remove(actor);
+        else {
+          driver.pursuit = undefined;
+          driver.goal = newGoal(actor.state);
+          actor.signals.priority = false;
+        }
+        continue;
+      }
+      driver.goal = target;
+      units.push(actor);
+    }
+    if (!target || units.length >= count) return units;
+    const candidates = [...graph.lanes.values()].flatMap(lane => {
+      const s = lane.length * .55;
+      const pose = lanePose(lane, s);
+      const range = distanceFromPlayer(pose, player);
+      if (lane.length < 14 || range < 36 || range > 92) return [];
+      return [{ lane, s, rank: Math.abs(range - 56) + distanceFromPlayer(lane.to, target) * .6 }];
+    }).sort((a, b) => a.rank - b.rank);
+    for (const { lane, s } of candidates.slice(0, 12)) {
+      const unit = special(units.length ? 'patrol' : 'police', lane, s, 'BC PD', 'Fountain Square police');
+      if (!unit) continue;
+      unit.driver.pursuit = true;
+      unit.driver.goal = target;
+      unit.driver.cruise = 1.10;
+      unit.actor.signals.priority = true;
+      units.push(unit.actor);
+      break;
+    }
+    return units;
+  }
+
   return { update, setPlans, forget, rejoin,
+    dispatch,
+    startRival(lanes: readonly string[], style: FleetStyle) {
+      const lane = graph.lanes.get(lanes[0]);
+      if (!lane) return;
+      for (const at of [9.5, 12.5, 6.5]) {
+        if (at > lane.length - 1.7) continue;
+        const entry = special(style, lane, at, 'BC 01', 'Time trial rival');
+        if (!entry) continue;
+        entry.driver.race = { lanes, index: 0, starts: Infinity };
+        entry.driver.cruise = .94;
+        entry.actor.state.speed = 0;
+        return entry.actor;
+      }
+    },
+    launchRival(actor: T) {
+      const race = drivers.get(actor)?.race;
+      if (race) race.starts = seconds;
+    },
+    releaseRival(actor: T) {
+      const driver = drivers.get(actor);
+      if (driver) {
+        driver.race = undefined;
+        driver.next = undefined;
+      }
+    },
     laneOf(actor: T) {
       const driver = drivers.get(actor);
       return !driver?.trip ? driver?.lane?.id : undefined;
@@ -539,3 +629,5 @@ export function createCityTraffic<T extends TrafficActor>(api: Adapter<T>, mobil
     get count() { return drivers.size; },
   };
 }
+
+const distanceFromPlayer = (a: Point, b: Point) => Math.sqrt(rangeSquared(a, b));

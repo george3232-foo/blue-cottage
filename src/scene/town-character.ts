@@ -238,6 +238,14 @@ export function createTownCharacter(material: Surface, jacket = coat) {
     }
   }
 
+  function sitAsPassenger(seat: T.Object3D) {
+    root.scale.setScalar(seat.userData.scale as number);
+    root.position.copy(seat.position);
+    root.position.x *= -1;
+    root.position.y -= .797 * root.scale.y;
+    seated(.797, .06, -1.46, .08);
+  }
+
   pose(0, false, 0, true);
-  return { root, pose, place, impactPose, sitOnScooter, sitAtControls, weatherGear };
+  return { root, pose, place, impactPose, sitOnScooter, sitAtControls, sitAsPassenger, weatherGear };
 }

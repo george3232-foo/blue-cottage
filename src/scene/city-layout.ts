@@ -6,6 +6,10 @@ export const chunkDepth = townFront - townBack;
 export const roadHalf = 3.23;
 export const hubKey = '0,0';
 export const northBridges = [-29, 25] as const;
+export const northApproaches = [
+  [[[-38.55, -8.1], [-36.7, -9.3], [-34.2, -10.6], [-33.7, -14.9], [-32.4, -17.2], [northBridges[0], -20.5], [northBridges[0], townBack]], 2.85],
+  [[[38.5, -8.3], [36.1, -11.2], [34.15, -15.1], [31.7, -16], [27.5, -16.6], [northBridges[1], -19.8], [northBridges[1], townBack]], 1.85],
+] as const;
 
 export type ChunkIndex = { col: number; row: number };
 export type Plot = { x: number; z: number; width: number; depth: number; kind: 'homes' | 'shops' | 'flats' | 'park' | 'market' | 'garden' | 'parking' };

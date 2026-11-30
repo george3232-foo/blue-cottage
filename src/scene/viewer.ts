@@ -22,6 +22,8 @@ import { createEnvironmentSurfaces } from './environment-surfaces';
 import { createEnvironmentParticles } from './environment-particles';
 import { createEnvironmentAudio } from './environment-audio';
 import { createSeasonalDecor } from './environment-decor';
+import { createCityActivities, type CityActivities } from './city-activities';
+import { createCityActivityMarkers } from './city-activity-markers';
 
 function view(target: XYZ, offset: XYZ, span: [number, number]) {
   return { target: point(target), position: point(target).add(point(offset)), span };
@@ -58,6 +60,7 @@ type ViewerCallbacks = {
   view: (mode: ViewMode, exploded: boolean) => void;
   explore: (driving: boolean, action: string, status: string) => void;
   environment?: (state: EnvironmentState) => void;
+  city?: (game: CityActivities) => void;
 };
 
 function lightScene(scene: T.Scene, mobile: boolean) {
@@ -197,6 +200,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   }
   const vehicles = createTownVehicles(walkWorld, neighbourhood.vehicles, chunkKey, {
     surfaces, tire: precipitation.tire,
+    offense: (severity, description, point) => game.offense(severity, description, point),
     contact(body, firstHit) {
       const world = openWorld.vehicleContact(body, firstHit);
       if (world && firstHit) return world;
@@ -228,6 +232,19 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       noticeUntil = performance.now() + 2100;
     },
   }, model.materials.plain, mobile);
+  const game = createCityActivities(vehicles, (from, to) => {
+    const length = Math.hypot(to.x - from.x, to.z - from.z);
+    for (let step = 2; step < length - 2; step += 1.35) {
+      const x = T.MathUtils.lerp(from.x, to.x, step / length);
+      const z = T.MathUtils.lerp(from.z, to.z, step / length);
+      if (walkWorld.blocksScenery(x, 1.15, z, .13) || openWorld.blocksScenery(x, 1.15, z, .13)) return false;
+    }
+    return true;
+  }, point => {
+    const floor = terrain(point.x, point.z).height;
+    return !walkWorld.blocksScenery(point.x, floor, point.z, .19) && !openWorld.blocksScenery(point.x, floor, point.z, .19);
+  });
+  const activityMarkers = createCityActivityMarkers(model.materials, (x, z) => terrain(x, z).height);
   const traffic = vehicles.traffic;
   traffic.onBoarding((bay, actor) => {
     const side = bay.curb!.direction;
@@ -260,7 +277,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   });
   vehicles.updateVisibility(false);
   scene.add(model.root, neighbourhood.root, walker.root, openWorld.root, vehicles.root, effects.mesh);
-  scene.add(sky.mesh, precipitation.group);
+  scene.add(sky.mesh, precipitation.group, activityMarkers.root);
   for (const { group, id, spec } of neighbourhood.props) props.register(group, id, spec);
   props.setScenery((x, z, reach) => [...openWorld.obstaclesNear(x, z, reach), ...walkWorld.obstaclesNear(x, z, reach)],
     (x, z) => terrain(x, z).height);
@@ -461,6 +478,8 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     clearFocus();
     if (mode === 'walk') {
       clearWalkInput();
+      game.leave();
+      activityMarkers.root.visible = false;
       walker.root.visible = false;
       model.root.visible = true;
       model.root.position.setScalar(0);
@@ -511,6 +530,8 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     if (spread) setSpread(0);
     controls.enabled = false;
     mode = 'walk';
+    game.enter();
+    game.unlockRadio();
     vehicles.unlockSound();
     if (environment.options.sound) ambient.unlock();
     grade.show(true);
@@ -652,10 +673,10 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     const occupied = vehicles.occupied;
     const nearby = occupied || walker.falling ? undefined : vehicles.nearest(x, z, 3.65, y);
     const place = occupied || nearby || walker.falling ? undefined : openWorld.closestPlace(x, z);
-    const action = occupied ? (occupied.rideable ? (occupied.spec.style === 'scooter' ? 'Get off scooter' : 'Dismount') : 'Exit vehicle')
+    const action = game.interaction() || (occupied ? (occupied.rideable ? (occupied.spec.style === 'scooter' ? 'Get off scooter' : 'Dismount') : 'Exit vehicle')
       : nearby ? `${nearby.rideable ? 'Ride' : 'Enter'} ${nearby.part.label}`
       : place?.door ? `${place.open ? 'Close' : 'Open'} ${place.label}`
-        : place?.water ? (place.open ? 'Stop fountain' : 'Start fountain') : '';
+        : place?.water ? (place.open ? 'Stop fountain' : 'Start fountain') : '');
     const { col, row } = atChunk(x, z);
     let status = col === 0 && row === 0 ? 'Fountain Square'
       : `${districtName(col, row)} · ${col >= 0 ? 'E' : 'W'}${Math.abs(col)} ${row >= 0 ? 'S' : 'N'}${Math.abs(row)}`;
@@ -676,6 +697,11 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
 
   function interact() {
     if (mode !== 'walk' || walker.falling) return;
+    if (game.interact()) {
+      callbacks.city?.(game);
+      canvas.focus({ preventScroll: true });
+      return;
+    }
     explorationNotice = '';
     const { x, y, z } = walker.position;
     const occupied = vehicles.occupied;
@@ -696,6 +722,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       const place = nearby ? undefined : openWorld.closestPlace(x, z);
       if (nearby) {
         vehicles.enter(nearby);
+        game.unlockRadio();
         walker.clearInput();
         walker.root.visible = false;
         canvas.setAttribute('aria-label', nearby.rideable ? rideLabel : driveLabel);
@@ -745,6 +772,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
   window.addEventListener('blur', clearWalkInput);
   window.addEventListener('blur', clearFocus);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearWalkInput(); });
+  window.addEventListener('pagehide', game.persist);
   canvas.addEventListener('wheel', event => {
     if (mode !== 'walk' || event.ctrlKey || !event.deltaY) return;
     event.preventDefault();
@@ -824,6 +852,9 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       const occupied = vehicles.occupied;
       const oldX = walker.position.x, oldZ = walker.position.z;
       if (walker.update(delta, reducedMotion.matches, occupied?.state, occupied?.model.length)) needsRender = true;
+      game.tick(document.hidden ? 0 : Math.min(.12, elapsed), state, occupied?.state ?? walker.position,
+        occupied?.state.yaw ?? Math.atan2(travelDirection.x, travelDirection.z), !walker.falling);
+      activityMarkers.update(game, origin, now / 1000, reducedMotion.matches);
       if (crossings.update(traffic.nodes, x, z, traffic.time, delta, reducedMotion.matches, traffic.junctionFree, hazardAhead, pedestrianSpace, state)) needsRender = true;
       traffic.setCrossings(crossings.present);
       if (lighting.follow(walker.position.x - origin.x, walker.position.z - origin.z, state, grade.warm, flash)) renderer.shadowMap.needsUpdate = true;
@@ -848,6 +879,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
       if (neighbourhood.root.visible) seasonalDecor.update(state, delta, motion);
       if (now >= environmentHudAt) {
         callbacks.environment?.(state);
+        callbacks.city?.(game);
         environmentHudAt = now + 150;
         for (const insect of insects) insect.visible = state.daylight > .42 && state.climate.rain < .26 && state.temperature > 8;
       }
@@ -880,6 +912,7 @@ export function mountViewer(host: HTMLElement, stage: HTMLElement, callbacks: Vi
     toggleLights: vehicles.toggleLights,
     horn: vehicles.horn,
     environment,
+    game,
     unlockEnvironmentAudio: ambient.unlock,
     setWalkInput(source: string, input?: WalkInput) {
       if (mode === 'walk') walker.setInput(source, input);

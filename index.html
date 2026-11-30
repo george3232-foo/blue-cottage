@@ -50,9 +50,20 @@
             <button id="drive-camera" type="button" aria-pressed="true" title="Speed-responsive camera (C)">Chase</button>
             <button id="vehicle-lights" type="button" title="Toggle headlamps (L)">Lights</button>
             <button id="vehicle-horn" type="button" title="Sound horn (H)">Horn</button>
+            <button id="city-radio-cycle" type="button" title="Next radio station (B)">Radio</button>
           </div>
           <button id="traffic-sound" type="button" aria-pressed="true" title="Toggle traffic audio (M)">Sound</button>
+          <div id="city-objective" class="city-objective" hidden>
+            <strong id="city-goal"></strong><small id="city-directions"></small>
+          </div>
+          <div id="city-notice" class="city-notice" role="status" hidden></div>
         </div>
+        <aside id="city-hud" aria-label="City activities" hidden>
+          <div class="city-meter"><strong id="city-cash"></strong><span id="city-wanted" hidden></span></div>
+          <button id="city-mini-button" type="button" aria-haspopup="dialog" aria-label="Open GPS map (G)"><canvas id="city-mini" width="192" height="152"></canvas></button>
+          <button id="city-board-button" class="city-board-button" type="button" aria-haspopup="dialog">City board <kbd>J</kbd></button>
+          <button id="city-workshop-button" class="city-board-button" type="button" aria-haspopup="dialog" hidden>Workshop</button>
+        </aside>
         <p id="walk-guide" class="walk-guide" hidden>
           <span id="on-foot-hint">
             <span class="walk-key-hint"><kbd>WASD</kbd> Move <i></i> <kbd>Shift</kbd> Jog <i></i> <kbd>Space</kbd> Jump <i></i> <kbd>F</kbd> Interact</span>
@@ -136,6 +147,22 @@
         <label class="environment-toggle"><input id="environment-sound" type="checkbox" checked> Environment audio</label>
       </div>
       <div class="dialog-foot"><span>Weather continues while the clock is paused.</span><button id="environment-reset" type="button" class="detail-action">Reset environment</button></div>
+    </dialog>
+
+    <dialog id="city-dialog" aria-labelledby="city-title">
+      <header class="dialog-head">
+        <div><p class="kicker">Fountain Square · Walk mode</p><h2 id="city-title">City board</h2></div>
+        <form method="dialog"><button class="icon-button" type="submit" aria-label="Close city board">×</button></form>
+      </header>
+      <nav class="city-tabs view-controls" aria-label="City board sections">
+        <button type="button" data-city-tab="work">Jobs</button>
+        <button type="button" data-city-tab="races">Races</button>
+        <button type="button" data-city-tab="garage">Garage</button>
+        <button type="button" data-city-tab="map">GPS map</button>
+        <button type="button" data-city-tab="radio">Radio</button>
+      </nav>
+      <section id="city-panel" aria-label="Selected city board section"></section>
+      <footer class="dialog-foot"><span id="city-feedback" role="status"></span><button id="city-abandon" type="button" class="detail-action" hidden>Abandon activity</button></footer>
     </dialog>
 
     <dialog id="reference-dialog" aria-labelledby="reference-title">
